@@ -25,37 +25,50 @@ function NoteForm({ onClose, onSaved }) {
   )
 }
 
-/** Judul yang bisa diubah di tempat: Enter atau klik di luar menyimpan, Esc membatalkan. */
-function EditableTitle({ title, onSave }) {
-  const [draft, setDraft] = useState(null) // null = tidak sedang diubah
-  const cancelled = useRef(false)
-
-  if (draft === null) {
-    return (
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <h2 className="min-w-0 break-words text-lg font-bold text-slate-900">{title}</h2>
-        <button className={iconBtn} onClick={() => { cancelled.current = false; setDraft(title) }} aria-label="Ubah judul" title="Ubah judul"><Pencil size={16} /></button>
-      </div>
-    )
-  }
-  const finish = () => {
+/** Kolom ubah di tempat: tombol centang, Enter, atau klik di luar menyimpan; Esc membatalkan. Teks kosong diabaikan. */
+function InlineEdit({ label, saveLabel, value, maxLength, onSave, onDone, className = '' }) {
+  const [draft, setDraft] = useState(value)
+  const finished = useRef(false) // blur bisa menyusul setelah Enter atau Esc
+  const finish = (save) => {
+    if (finished.current) return
+    finished.current = true
     const next = draft.trim()
-    setDraft(null)
-    if (!cancelled.current && next && next !== title) onSave(next)
+    onDone()
+    if (save && next && next !== value) onSave(next)
   }
   return (
-    <input autoFocus aria-label="Judul catatan" maxLength={80} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={finish} onFocus={(e) => e.target.select()}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') cancelled.current = true
-        if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() }
-      }}
-      className={`${inputCls} min-w-0 flex-1 text-lg font-bold sm:text-lg`} />
+    <div className="flex min-w-0 flex-1 items-center gap-2" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) finish(true) }}
+      onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); finish(false) } }}>
+      <input autoFocus aria-label={label} maxLength={maxLength} value={draft} onChange={(e) => setDraft(e.target.value)} onFocus={(e) => e.target.select()}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true) } }} className={`${inputCls} min-w-0 flex-1 !py-1.5 ${className}`} />
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => finish(true)} aria-label={saveLabel} title={saveLabel}
+        className={`${btn.primary} h-9 w-9 shrink-0 !p-0`}><Check size={18} strokeWidth={3} /></button>
+    </div>
+  )
+}
+
+function EditableTitle({ title, onSave }) {
+  const [editing, setEditing] = useState(false)
+  if (editing) return <InlineEdit label="Judul catatan" saveLabel="Simpan judul" value={title} maxLength={80} onSave={onSave} onDone={() => setEditing(false)} className="text-lg font-bold sm:text-lg" />
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <h2 className="min-w-0 break-words text-lg font-bold text-slate-900">{title}</h2>
+      <button className={iconBtn} onClick={() => setEditing(true)} aria-label="Ubah judul" title="Ubah judul"><Pencil size={16} /></button>
+    </div>
   )
 }
 
 /** Satu barang. Menghapus perlu konfirmasi di baris itu juga; Batal menempati posisi X supaya klik ganda tidak menghapus. */
-function Item({ item, onToggle, onRemove }) {
+function Item({ item, onToggle, onRename, onRemove }) {
   const [asking, setAsking] = useState(false)
+  const [editing, setEditing] = useState(false)
+  if (editing) {
+    return (
+      <li key="ubah" className="flex min-h-10 items-center py-0.5">
+        <InlineEdit label="Nama barang" saveLabel="Simpan nama" value={item.text} maxLength={200} onSave={(text) => onRename(item, text)} onDone={() => setEditing(false)} />
+      </li>
+    )
+  }
   if (asking) {
     return (
       <li key="tanya" role="group" aria-label={`Konfirmasi hapus ${item.text}`} className="my-1 flex items-center gap-2 rounded-xl bg-red-50 py-1.5 pl-3 pr-1.5"
@@ -73,6 +86,7 @@ function Item({ item, onToggle, onRemove }) {
         <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 border-sky-400 ${item.is_done ? 'bg-sky-300 text-sky-950' : ''}`}>{item.is_done && <Check size={15} strokeWidth={3} />}</span>
         <span className={`min-w-0 break-words ${item.is_done ? 'text-slate-500 line-through' : 'text-slate-900'}`}>{item.text}</span>
       </button>
+      <button className={iconBtn} onClick={() => setEditing(true)} aria-label={`Ubah ${item.text}`} title="Ubah"><Pencil size={15} /></button>
       <button className={`${iconBtn} -mr-2`} onClick={() => setAsking(true)} aria-label={`Hapus ${item.text}`}><X size={16} /></button>
     </li>
   )
@@ -102,6 +116,10 @@ function ListBody({ note, setNote, attempt, addRef }) {
     setItems((items) => items.map((i) => (i.id === item.id ? { ...i, is_done } : i)))
     attempt(() => run(supabase.from('note_items').update({ is_done }).eq('id', item.id).select('id').single()))
   }
+  const rename = (item, text) => {
+    setItems((items) => items.map((i) => (i.id === item.id ? { ...i, text } : i)))
+    attempt(() => run(supabase.from('note_items').update({ text }).eq('id', item.id).select('id').single()))
+  }
   const remove = (item) => {
     setItems((items) => items.filter((i) => i.id !== item.id))
     attempt(() => run(supabase.from('note_items').delete().eq('id', item.id)))
@@ -121,13 +139,13 @@ function ListBody({ note, setNote, attempt, addRef }) {
       </form>
       <section aria-label="Belum" className="mt-5">
         <h3 className="mb-1 text-sm font-bold text-sky-900">Belum ({todo.length})</h3>
-        {todo.length ? <ul>{todo.map((i) => <Item key={i.id} item={i} onToggle={toggle} onRemove={remove} />)}</ul>
+        {todo.length ? <ul>{todo.map((i) => <Item key={i.id} item={i} onToggle={toggle} onRename={rename} onRemove={remove} />)}</ul>
           : <p className="py-2 text-sm text-slate-500">{done.length ? 'Semua sudah selesai.' : 'Masih kosong. Tulis isi pertamanya di atas.'}</p>}
       </section>
       {done.length > 0 && (
         <section aria-label="Sudah" className="mt-4 border-t border-sky-100 pt-4">
           <h3 className="mb-1 text-sm font-bold text-slate-500">Sudah ({done.length})</h3>
-          <ul>{done.map((i) => <Item key={i.id} item={i} onToggle={toggle} onRemove={remove} />)}</ul>
+          <ul>{done.map((i) => <Item key={i.id} item={i} onToggle={toggle} onRename={rename} onRemove={remove} />)}</ul>
         </section>
       )}
     </>
