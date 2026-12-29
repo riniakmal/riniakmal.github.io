@@ -102,6 +102,8 @@ create table if not exists public.notes (
 );
 alter table public.notes add column if not exists kind text not null default 'list' check (kind in ('list', 'text'));
 alter table public.notes add column if not exists body text not null default '' check (length(body) <= 10000);
+alter table public.notes add column if not exists color text not null default 'white'
+  check (color in ('white', 'blue', 'green', 'yellow', 'orange', 'pink', 'purple', 'gray'));
 create table if not exists public.note_items (
   id bigint generated always as identity primary key,
   note_id bigint not null references public.notes (id) on delete cascade,
@@ -461,6 +463,9 @@ begin
   if old.body <> new.body then
     perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah isi catatan "' || new.title || '"', '', true);
   end if;
+  if old.color <> new.color then
+    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah warna catatan "' || new.title || '"', '', true);
+  end if;
   return null;
 end
 $$;
@@ -700,7 +705,7 @@ grant select, delete, insert (name, kind, opening_balance, is_shared, is_active)
       update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
 grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
 grant select, delete, insert (name, amount), update (name, amount) on public.opening_balances to authenticated;
-grant select, delete, insert (title, kind), update (title, body) on public.notes to authenticated;
+grant select, delete, insert (title, kind, color), update (title, body, color) on public.notes to authenticated;
 grant select, delete, insert (note_id, text), update (text, is_done) on public.note_items to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"
 

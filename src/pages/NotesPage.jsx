@@ -1,17 +1,43 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlignLeft, Check, ListChecks, NotebookPen, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { AlignLeft, Check, ListChecks, NotebookPen, Palette, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { useLiveTables, useQuery } from '../lib/hooks.js'
 import { ClearableInput, Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 const PREVIEW = 4
 
+/** Warna kartu: nama, latar, garis tepi. Kuncinya harus sama dengan aturan kolom notes.color di schema.sql. */
+const COLORS = {
+  white: ['Putih', '!bg-white', '!border-sky-100'],
+  blue: ['Biru', '!bg-sky-200', '!border-sky-300'],
+  green: ['Hijau', '!bg-emerald-100', '!border-emerald-200'],
+  yellow: ['Kuning', '!bg-yellow-100', '!border-yellow-300'],
+  orange: ['Oranye', '!bg-orange-100', '!border-orange-200'],
+  pink: ['Merah muda', '!bg-pink-100', '!border-pink-200'],
+  purple: ['Ungu', '!bg-violet-100', '!border-violet-200'],
+  gray: ['Abu-abu', '!bg-slate-200', '!border-slate-300'],
+}
+
+function ColorPicker({ value, onChange }) {
+  return (
+    <div role="group" aria-label="Warna kartu" className="flex flex-wrap gap-2">
+      {Object.entries(COLORS).map(([key, [label, bg]]) => (
+        <button key={key} type="button" aria-pressed={value === key} aria-label={label} title={label} onClick={() => onChange(key)}
+          className={`flex h-9 w-9 items-center justify-center rounded-full border-2 text-sky-950 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 ${bg} ${value === key ? 'border-sky-600' : 'border-slate-300 hover:border-sky-400'}`}>
+          {value === key && <Check size={17} strokeWidth={3} />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function NoteForm({ onClose, onSaved }) {
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState('list')
+  const [color, setColor] = useState('white')
   const save = async () => {
     if (!title.trim()) throw new Error('Judul wajib diisi.')
-    const { id } = await run(supabase.from('notes').insert({ title: title.trim(), kind }).select('id').single())
+    const { id } = await run(supabase.from('notes').insert({ title: title.trim(), kind, color }).select('id').single())
     await onSaved(id)
   }
   return (
@@ -20,6 +46,10 @@ function NoteForm({ onClose, onSaved }) {
       <div>
         <span className="mb-1.5 block text-sm font-medium text-slate-700">Bentuk catatan</span>
         <Segmented label="Bentuk catatan" value={kind} onChange={setKind} options={[['list', 'Checklist', ListChecks], ['text', 'Catatan bebas', AlignLeft]]} />
+      </div>
+      <div>
+        <span className="mb-1.5 block text-sm font-medium text-slate-700">Warna kartu</span>
+        <ColorPicker value={color} onChange={setColor} />
       </div>
     </FormModal>
   )
@@ -197,6 +227,7 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
   const [error, setError] = useState('')
   const body = useAutosave(note, setNote, track)
   const addRef = useRef(null)
+  const [picking, setPicking] = useState(false)
 
   const attempt = async (action, undo) => {
     setError('')
@@ -205,6 +236,11 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
   const rename = (title) => {
     setNote((n) => ({ ...n, title }))
     attempt(() => run(supabase.from('notes').update({ title }).eq('id', note.id).select('id').single()))
+  }
+  const recolor = (color) => {
+    if (color === note.color) return
+    setNote((n) => ({ ...n, color }))
+    attempt(() => run(supabase.from('notes').update({ color }).eq('id', note.id).select('id').single()))
   }
   const textError = (e) => setError(`Tulisan belum tersimpan. ${errMsg(e)}`)
   // Popup baru ditutup setelah tulisan benar-benar tersimpan.
@@ -220,8 +256,10 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
         <textarea autoFocus aria-label="Isi catatan" rows={12} maxLength={10000} value={body.value} placeholder="Tulis apa saja di sini…"
           onChange={(e) => { setError(''); body.change(e.target.value, textError) }} className={`${inputCls} resize-y leading-relaxed`} />
       )}
+      {picking && <div className="mt-5"><ColorPicker value={note.color} onChange={recolor} /></div>}
       <div className="mt-5 flex min-h-9 items-center gap-2 border-t border-sky-100 pt-4">
         <span className="min-w-0 flex-1 truncate text-xs text-slate-500">Dibuat {note.profiles?.full_name}{note.kind === 'text' && ` • ${body.dirty ? 'Menyimpan…' : 'Tersimpan'}`}</span>
+        <button className={`${iconBtn} ${picking ? 'bg-sky-100 text-sky-800' : ''}`} onClick={() => setPicking(!picking)} aria-expanded={picking} aria-label="Warna kartu" title="Warna kartu"><Palette size={17} /></button>
         {canDelete && <button className={iconBtn} onClick={() => leave(onDelete)} aria-label="Hapus catatan" title="Hapus catatan"><Trash2 size={16} /></button>}
         <button className={`${btn.primary} shrink-0`} onClick={close}>Selesai</button>
       </div>
@@ -233,7 +271,7 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
 function Mark({ text, words }) {
   if (!words.length) return text
   const pattern = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
-  return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i} className="rounded bg-amber-200 text-inherit">{part}</mark> : part))
+  return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i} className="rounded bg-amber-300 text-inherit">{part}</mark> : part))
 }
 
 const hasAny = (text, words) => words.some((w) => text.toLowerCase().includes(w))
@@ -252,21 +290,21 @@ function NoteCard({ note, words, onOpen }) {
   const lines = note.body.trim().split('\n')
   const body = lines.slice(Math.max(0, lines.findIndex((l) => hasAny(l, words)))).join('\n')
   return (
-    <button onClick={onOpen} className={`${card} flex h-full w-full flex-col p-4 text-left transition hover:border-sky-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500`}>
+    <button onClick={onOpen} className={`${card} ${COLORS[note.color].slice(1).join(' ')} flex h-full w-full flex-col p-4 text-left transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500`}>
       <span className="block w-full break-words font-semibold text-slate-900"><Mark text={note.title} words={words} /></span>
       {note.kind === 'text' && (body
         ? <span className="mt-2 line-clamp-5 w-full whitespace-pre-line break-words text-sm text-slate-600"><Mark text={body} words={words} /></span>
-        : <span className="mt-3 block text-xs font-medium text-sky-800">Masih kosong</span>)}
+        : <span className="mt-3 block text-xs font-medium text-sky-900">Masih kosong</span>)}
       {note.kind === 'list' && <><span className="mt-2 block w-full flex-1 space-y-1 text-sm text-slate-600">
         {items.slice(0, PREVIEW).map((i) => (
           <span key={i.id} className="flex items-center gap-2">
-            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border-2 border-sky-300 ${i.is_done ? 'bg-sky-300 text-sky-950' : ''}`}>{i.is_done && <Check size={10} strokeWidth={4} />}</span>
+            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border-2 border-sky-400 ${i.is_done ? 'bg-sky-300 text-sky-950' : ''}`}>{i.is_done && <Check size={10} strokeWidth={4} />}</span>
             <span className={`truncate ${i.is_done ? 'line-through' : ''}`}><Mark text={i.text} words={words} /></span>
           </span>
         ))}
-        {items.length > PREVIEW && <span className="block text-xs text-slate-500">+{items.length - PREVIEW} lainnya</span>}
+        {items.length > PREVIEW && <span className="block text-xs text-slate-600">+{items.length - PREVIEW} lainnya</span>}
       </span>
-      <span className="mt-3 block text-xs font-medium text-sky-800">{total === 0 ? 'Masih kosong' : todo.length === 0 ? 'Semua selesai' : `${total - todo.length} dari ${total} selesai`}</span></>}
+      <span className="mt-3 block text-xs font-medium text-sky-900">{total === 0 ? 'Masih kosong' : todo.length === 0 ? 'Semua selesai' : `${total - todo.length} dari ${total} selesai`}</span></>}
     </button>
   )
 }
@@ -277,7 +315,7 @@ export default function NotesPage({ profile, notify }) {
   const [search, setSearch] = useState('')
   const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   const query = useQuery(async () => {
-    const notes = await run(supabase.from('notes').select('id,user_id,title,kind,body,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
+    const notes = await run(supabase.from('notes').select('id,user_id,title,kind,body,color,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
     return notes.map((n) => ({ ...n, note_items: n.note_items.sort((a, b) => a.id - b.id) }))
   }, [])
 
