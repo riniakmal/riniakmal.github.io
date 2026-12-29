@@ -110,16 +110,16 @@ export function PageHeader({ title, sub, children }) {
   )
 }
 
-/** Dialog berbasis <dialog>: fokus terkunci dan Esc ditangani browser. */
-export function Modal({ title, onClose, busy, children }) {
+/** Dialog berbasis <dialog>: fokus terkunci dan Esc ditangani browser. `heading` menggantikan tampilan judul. */
+export function Modal({ title, heading, onClose, busy, children }) {
   const ref = useRef(null)
   useEffect(() => { const d = ref.current; d.showModal(); return () => d.close() }, [])
   return (
     <dialog ref={ref} aria-label={title}
       onCancel={(e) => { e.preventDefault(); if (!busy) onClose() }}
       className="m-0 mt-auto max-h-[92dvh] w-full max-w-none overflow-y-auto rounded-t-3xl bg-white p-0 text-slate-800 shadow-2xl backdrop:bg-sky-950/40 sm:m-auto sm:max-w-md sm:rounded-3xl">
-      <div className="flex items-center justify-between border-b border-sky-100 px-5 py-4">
-        <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+      <div className="flex items-center justify-between gap-2 border-b border-sky-100 px-5 py-4">
+        {heading ?? <h2 className="text-lg font-bold text-slate-900">{title}</h2>}
         <button type="button" onClick={onClose} disabled={busy} className={iconBtn} aria-label="Tutup"><X size={18} /></button>
       </div>
       <div className="p-5">{children}</div>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, NotebookPen, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
@@ -6,20 +6,45 @@ import { Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, btn, car
 
 const PREVIEW = 4
 
-function NoteForm({ note, onClose, onSaved }) {
-  const [title, setTitle] = useState(note?.title ?? '')
+function NoteForm({ onClose, onSaved }) {
+  const [title, setTitle] = useState('')
   const save = async () => {
-    const row = { title: title.trim() }
-    if (!row.title) throw new Error('Judul wajib diisi.')
-    const saved = note
-      ? await run(supabase.from('notes').update(row).eq('id', note.id).select('id').single())
-      : await run(supabase.from('notes').insert(row).select('id').single())
-    await onSaved(saved.id)
+    if (!title.trim()) throw new Error('Judul wajib diisi.')
+    const { id } = await run(supabase.from('notes').insert({ title: title.trim() }).select('id').single())
+    await onSaved(id)
   }
   return (
-    <FormModal title={note ? 'Ubah judul' : 'Tambah catatan'} onClose={onClose} onSubmit={save}>
+    <FormModal title="Tambah catatan" onClose={onClose} onSubmit={save}>
       <Field label="Judul catatan"><input autoFocus required maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Mis. Belanja bulanan" className={inputCls} /></Field>
     </FormModal>
+  )
+}
+
+/** Judul yang bisa diubah di tempat: Enter atau klik di luar menyimpan, Esc membatalkan. */
+function EditableTitle({ title, onSave }) {
+  const [draft, setDraft] = useState(null) // null = tidak sedang diubah
+  const cancelled = useRef(false)
+
+  if (draft === null) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        <h2 className="min-w-0 break-words text-lg font-bold text-slate-900">{title}</h2>
+        <button className={iconBtn} onClick={() => { cancelled.current = false; setDraft(title) }} aria-label="Ubah judul" title="Ubah judul"><Pencil size={16} /></button>
+      </div>
+    )
+  }
+  const finish = () => {
+    const next = draft.trim()
+    setDraft(null)
+    if (!cancelled.current && next && next !== title) onSave(next)
+  }
+  return (
+    <input autoFocus aria-label="Judul catatan" maxLength={80} value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={finish} onFocus={(e) => e.target.select()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') cancelled.current = true
+        if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur() }
+      }}
+      className={`${inputCls} min-w-0 flex-1 text-lg font-bold sm:text-lg`} />
   )
 }
 
@@ -37,15 +62,21 @@ function Item({ item, onToggle, onRemove }) {
 }
 
 /** Popup isi catatan. Perubahan langsung tampil, lalu disimpan; bila gagal, data dimuat ulang. */
-function NoteModal({ note, canDelete, setItems, reload, onClose, onRename, onDelete }) {
+function NoteModal({ note, canDelete, setNote, reload, onClose, onDelete }) {
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const todo = note.note_items.filter((i) => !i.is_done)
   const done = note.note_items.filter((i) => i.is_done)
 
+  const setItems = (fn) => setNote((n) => ({ ...n, note_items: fn(n.note_items) }))
+
   const attempt = async (action, undo) => {
     setError('')
     try { await action() } catch (e) { setError(errMsg(e)); undo?.(); reload() }
+  }
+  const rename = (title) => {
+    setNote((n) => ({ ...n, title }))
+    attempt(() => run(supabase.from('notes').update({ title }).eq('id', note.id).select('id').single()))
   }
   const add = (e) => {
     e.preventDefault()
@@ -68,7 +99,7 @@ function NoteModal({ note, canDelete, setItems, reload, onClose, onRename, onDel
   }
 
   return (
-    <Modal title={note.title} onClose={onClose}>
+    <Modal title={note.title} heading={<EditableTitle title={note.title} onSave={rename} />} onClose={onClose}>
       <form onSubmit={add} className="flex gap-2">
         <input autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mis. beras 5 kg" className={inputCls} />
         <button type="submit" disabled={!text.trim()} className={`${btn.primary} shrink-0`} aria-label="Tambahkan"><Plus size={18} /></button>
@@ -89,7 +120,6 @@ function NoteModal({ note, canDelete, setItems, reload, onClose, onRename, onDel
 
       <div className="mt-5 flex items-center gap-2 border-t border-sky-100 pt-4">
         <span className="min-w-0 flex-1 truncate text-xs text-slate-500">Dibuat {note.profiles?.full_name}</span>
-        <button className={iconBtn} onClick={onRename} aria-label="Ubah judul" title="Ubah judul"><Pencil size={16} /></button>
         {canDelete && <button className={iconBtn} onClick={onDelete} aria-label="Hapus catatan" title="Hapus catatan"><Trash2 size={16} /></button>}
       </div>
     </Modal>
@@ -113,14 +143,14 @@ function NoteCard({ note, onOpen }) {
 
 export default function NotesPage({ profile, notify }) {
   const [openId, setOpenId] = useState(null)
-  const [mode, setMode] = useState(null) // 'new' | 'rename' | 'delete'
+  const [mode, setMode] = useState(null) // 'new' | 'delete'
   const query = useQuery(async () => {
     const notes = await run(supabase.from('notes').select('id,user_id,title,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
     return notes.map((n) => ({ ...n, note_items: n.note_items.sort((a, b) => a.id - b.id) }))
   }, [])
   const note = query.data?.find((n) => n.id === openId)
 
-  const setItems = (fn) => query.mutate((notes) => notes.map((n) => (n.id === openId ? { ...n, note_items: fn(n.note_items) } : n)))
+  const setNote = (fn) => query.mutate((notes) => notes.map((n) => (n.id === openId ? fn(n) : n)))
   const saved = async (id) => { await query.reload(); setOpenId(id); setMode(null) }
   const remove = async () => {
     await run(supabase.from('notes').delete().eq('id', note.id).select('id').single())
@@ -143,10 +173,9 @@ export default function NotesPage({ profile, notify }) {
 
       {mode === 'new' && <NoteForm onClose={() => setMode(null)} onSaved={saved} />}
       {note && !mode && (
-        <NoteModal note={note} canDelete={note.user_id === profile.id || profile.role === 'super_admin'} setItems={setItems} reload={query.reload}
-          onClose={() => setOpenId(null)} onRename={() => setMode('rename')} onDelete={() => setMode('delete')} />
+        <NoteModal note={note} canDelete={note.user_id === profile.id || profile.role === 'super_admin'} setNote={setNote} reload={query.reload}
+          onClose={() => setOpenId(null)} onDelete={() => setMode('delete')} />
       )}
-      {note && mode === 'rename' && <NoteForm note={note} onClose={() => setMode(null)} onSaved={saved} />}
       {note && mode === 'delete' && <FormModal title="Hapus catatan?" submitLabel="Hapus" danger onClose={() => setMode(null)} onSubmit={remove}><p className="text-sm"><b>{note.title}</b> beserta {note.note_items.length} isinya akan dihapus permanen.</p></FormModal>}
     </>
   )
