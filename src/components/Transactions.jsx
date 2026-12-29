@@ -2,54 +2,48 @@ import { useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Pencil, Trash2 } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
 import { formatDate, isoDate, rupiah } from '../lib/format.js'
-import { WalletOptions, usableWallets } from './wallets.jsx'
-import { AmountInput, Field, FormModal, PrivateBadge, Segmented, SharedPicker, iconBtn, inputCls } from './ui.jsx'
+import { AmountInput, Field, FormModal, PrivateBadge, Segmented, iconBtn, inputCls } from './ui.jsx'
 
-export const TX_SELECT = 'id,user_id,kind,amount,category_id,wallet_id,note,tx_date,is_shared,categories(name),wallets(name),profiles(full_name)'
+export const TX_SELECT = 'id,user_id,kind,amount,category_id,wallet_id,note,tx_date,is_shared,categories(name),profiles(full_name)'
+
+/**
+ * Kategori dan dompet tidak ditanyakan di formulir, tetapi tetap wajib di database:
+ * diisi otomatis dengan kategori "Lainnya" dan dompet bersama pertama.
+ */
+function autoFields(kind, categories, wallets) {
+  const ofKind = categories.filter((c) => c.kind === kind)
+  const category = ofKind.find((c) => c.name === 'Lainnya') ?? ofKind[0]
+  const shared = wallets.filter((w) => w.is_shared)
+  const wallet = shared.find((w) => w.is_active) ?? shared[0]
+  if (!category || !wallet) throw new Error('Kategori atau dompet bersama belum ada. Hubungi super admin.')
+  return { category_id: category.id, wallet_id: wallet.id }
+}
 
 /** Tambah/ubah transaksi. `tx` kosong = tambah baru. */
-export function TransactionForm({ tx, categories, wallets, myId, onClose, onSaved }) {
-  const usable = usableWallets(wallets, tx?.user_id ?? myId, tx?.wallet_id)
-  const [f, setF] = useState(() => ({
-    wallet_id: tx?.wallet_id ?? (usable.length === 1 ? usable[0].id : ''),
-    kind: tx?.kind ?? 'out', amount: tx?.amount ?? 0, category_id: tx?.category_id ?? '',
-    note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate(), is_shared: tx?.is_shared ?? true,
-  }))
+export function TransactionForm({ tx, categories, wallets, onClose, onSaved }) {
+  const [f, setF] = useState(() => ({ kind: tx?.kind ?? 'out', amount: tx?.amount ?? 0, note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate() }))
   const set = (patch) => setF((v) => ({ ...v, ...patch }))
-  const options = categories.filter((c) => c.kind === f.kind && (c.is_active || c.id === tx?.category_id))
-  // Catatan di dompet bersama selalu bersama (dijaga juga oleh database).
-  const inShared = usable.find((w) => w.id === Number(f.wallet_id))?.is_shared ?? false
 
   const save = async () => {
-    if (!f.amount) throw new Error('Jumlah harus lebih dari 0.')
-    const row = { ...f, category_id: Number(f.category_id), wallet_id: Number(f.wallet_id), is_shared: inShared || f.is_shared, note: f.note.trim() }
-    if (tx) await run(supabase.from('transactions').update(row).eq('id', tx.id).select('id').single())
-    else await run(supabase.from('transactions').insert(row))
+    const row = { ...f, note: f.note.trim() }
+    if (!row.amount) throw new Error('Jumlah harus lebih dari 0.')
+    if (!row.note) throw new Error('Keterangan wajib diisi.')
+    if (tx) {
+      // Dompet dan sifat catatan lama dipertahankan; kategori hanya diganti bila jenisnya berubah.
+      if (tx.kind !== f.kind) row.category_id = autoFields(f.kind, categories, wallets).category_id
+      await run(supabase.from('transactions').update(row).eq('id', tx.id).select('id').single())
+    } else await run(supabase.from('transactions').insert({ ...row, ...autoFields(f.kind, categories, wallets), is_shared: true }))
     onSaved(tx ? 'Transaksi diperbarui.' : 'Transaksi disimpan.')
   }
 
   return (
     <FormModal title={tx ? 'Ubah transaksi' : 'Tambah transaksi'} onClose={onClose} onSubmit={save}>
-      <Segmented label="Jenis transaksi" value={f.kind} onChange={(kind) => set({ kind, category_id: '' })} options={[['out', 'Uang keluar', ArrowUpRight], ['in', 'Uang masuk', ArrowDownLeft]]} />
+      <Segmented label="Jenis transaksi" value={f.kind} onChange={(kind) => set({ kind })} options={[['out', 'Uang keluar', ArrowUpRight], ['in', 'Uang masuk', ArrowDownLeft]]} />
       <Field label="Jumlah">
         <AmountInput autoFocus required large value={f.amount} onChange={(amount) => set({ amount })} />
       </Field>
-      <Field label="Dompet">
-        <select required value={f.wallet_id} onChange={(e) => set({ wallet_id: e.target.value })} className={inputCls}><WalletOptions wallets={usable} /></select>
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Kategori">
-          <select required value={f.category_id} onChange={(e) => set({ category_id: e.target.value })} className={inputCls}>
-            <option value="" disabled>Pilih…</option>
-            {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Tanggal"><input type="date" required value={f.tx_date} onChange={(e) => set({ tx_date: e.target.value })} className={inputCls} /></Field>
-      </div>
-      <Field label="Keterangan (opsional)"><input value={f.note} maxLength={200} onChange={(e) => set({ note: e.target.value })} placeholder="Mis. belanja mingguan" className={inputCls} /></Field>
-      {inShared
-        ? <p className="text-xs text-slate-500">Dompet ini dipakai bersama, jadi transaksinya terlihat oleh semua anggota. Untuk catatan pribadi, pilih dompet pribadi.</p>
-        : <SharedPicker value={f.is_shared} onChange={(is_shared) => set({ is_shared })} />}
+      <Field label="Keterangan"><input required value={f.note} maxLength={200} onChange={(e) => set({ note: e.target.value })} placeholder={f.kind === 'in' ? 'Mis. gaji bulanan' : 'Mis. belanja mingguan'} className={inputCls} /></Field>
+      <Field label="Tanggal"><input type="date" required value={f.tx_date} onChange={(e) => set({ tx_date: e.target.value })} className={inputCls} /></Field>
     </FormModal>
   )
 }
@@ -67,7 +61,7 @@ export function TransactionList({ rows, canEdit, onEdit, onDelete }) {
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-slate-900">{t.note || t.categories?.name}</p>
               <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500">
-                {t.note && <span>{t.categories?.name} •</span>}<span>{formatDate(t.tx_date)}</span><span>• {t.wallets?.name ?? 'Dompet pribadi'}</span><span>• {t.profiles?.full_name}</span>{!t.is_shared && <PrivateBadge />}
+                <span>{formatDate(t.tx_date)}</span><span>• {t.profiles?.full_name}</span>{!t.is_shared && <PrivateBadge />}
               </p>
             </div>
             <span className={`shrink-0 text-sm font-bold tabular-nums ${income ? 'text-emerald-700' : 'text-rose-700'}`}>{income ? '+' : '−'}{rupiah(t.amount)}</span>

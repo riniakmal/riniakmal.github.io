@@ -15,7 +15,8 @@ Transaksi bersama hanya bisa diubah pemiliknya atau super admin; tugas bersama b
 
 ## Dompet
 
-- Tiap transaksi memakai satu dompet (tunai, rekening bank, atau e-wallet). Transfer antar dompet tidak dihitung sebagai uang masuk/keluar.
+- Formulir transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama, masuk ke dompet
+  bersama pertama ("Kas Keluarga") dengan kategori "Lainnya". Transfer antar dompet tidak dihitung sebagai uang masuk/keluar.
 - Dompet **bersama** dipakai semua anggota, dan semua transaksinya terlihat bersama. Dompet **pribadi** hanya dipakai pemiliknya;
   transaksinya boleh ditandai Bersama atau Pribadi. Jenis ini tidak bisa diubah setelah dompet dibuat.
 - Belanja Bersama yang dibayar dari dompet pribadi anggota lain tetap masuk pengeluaran keluarga, tetapi tidak mengurangi total saldo yang Anda lihat.

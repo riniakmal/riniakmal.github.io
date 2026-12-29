@@ -68,26 +68,3 @@ export function MonthlyChart({ months }) {
     </div>
   )
 }
-
-/** Batang mendatar pengeluaran per kategori; kategori ke-8 dst. digabung. */
-export function CategoryBars({ categories }) {
-  const total = categories.reduce((a, c) => a + c.total, 0)
-  const rest = categories.slice(7)
-  const rows = rest.length > 1
-    ? [...categories.slice(0, 7), { name: `${rest.length} kategori lain`, total: rest.reduce((a, c) => a + c.total, 0) }]
-    : categories
-  const max = Math.max(...rows.map((r) => r.total))
-  return (
-    <ul className="space-y-3">
-      {rows.map((c) => (
-        <li key={c.name}>
-          <div className="mb-1 flex justify-between gap-3 text-sm">
-            <span className="min-w-0 truncate">{c.name} <span className="text-slate-500">({Math.round((c.total / total) * 100)}%)</span></span>
-            <span className="shrink-0 font-medium tabular-nums">{rupiah(c.total)}</span>
-          </div>
-          <div className="h-2 rounded-r bg-sky-100"><div className="h-full rounded-r bg-sky-600" style={{ width: `${(c.total / max) * 100}%` }} /></div>
-        </li>
-      ))}
-    </ul>
-  )
-}
