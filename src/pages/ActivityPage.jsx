@@ -6,7 +6,7 @@ import { formatDateTime } from '../lib/format.js'
 import { Empty, Field, FormModal, PageHeader, Pager, QueryView, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 import { QuickDates, SIZES, SearchField, SortSelect, SortTh, headCls, useList } from '../components/table.jsx'
 
-const AREAS = { transaksi: 'Transaksi', catatan: 'Catatan', saldo_awal: 'Saldo awal', tabungan: 'Tabungan', pengguna: 'Pengguna', aktivitas: 'Aktivitas' }
+const AREAS = { transaksi: 'Transaksi', catatan: 'Catatan', saldo_awal: 'Saldo awal', tabungan: 'Tabungan', anggaran: 'Anggaran', pengguna: 'Pengguna', aktivitas: 'Aktivitas' }
 const ACTIONS = {
   insert: ['Tambah', Plus, 'bg-emerald-50 text-emerald-700'],
   update: ['Ubah', Pencil, 'bg-sky-100 text-sky-800'],

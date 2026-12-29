@@ -8,7 +8,7 @@ import { ActiveField, AmountInput, Field, FormModal, PageHeader, PasswordInput, 
 
 function RoleField({ value, onChange }) {
   return (
-    <Field label="Peran" hint="Admin bisa mengelola saldo awal dan tabungan, tetapi tidak bisa melihat catatan pribadi orang lain.">
+    <Field label="Peran" hint="Admin bisa mengelola saldo awal, tabungan, dan pos anggaran, tetapi tidak bisa melihat catatan pribadi orang lain.">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}><option value="user">Anggota</option><option value="admin">Admin</option></select>
     </Field>
   )

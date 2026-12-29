@@ -7,7 +7,7 @@ Pencatatan uang masuk/keluar, dan catatan (checklist atau tulisan bebas) untuk k
 | Peran | Bisa apa |
 |---|---|
 | **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi, melihat log aktivitas |
-| **Admin** | Mengelola saldo awal dan tabungan. Tidak bisa melihat catatan pribadi orang lain |
+| **Admin** | Mengelola saldo awal, tabungan, dan pos anggaran. Tidak bisa melihat catatan pribadi orang lain |
 | **Anggota** | Mencatat transaksi dan catatan |
 
 Semua transaksi dan catatan baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
@@ -16,7 +16,7 @@ Catatan yang disematkan tampil paling atas bagi semua anggota.
 
 ## Aktivitas
 
-Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan, dan penghapusan di Transaksi, Catatan, Saldo awal, Tabungan, dan Pengguna.
+Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan, dan penghapusan di Transaksi, Catatan, Saldo awal, Tabungan, Anggaran, dan Pengguna.
 Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati atau diubah dari aplikasi. Super admin bisa menghapus log;
 setiap penghapusan meninggalkan satu baris baru berisi siapa yang menghapus dan berapa banyak. Login dan isi kata sandi tidak dicatat.
 
@@ -33,6 +33,8 @@ Ikon PNG di `public/` dibuat dari `public/icon.svg`.
   Isinya dua: **Uang tersedia** dan **Tabungan**.
 - **Tabungan** (kartu di Dashboard): Setor memindahkan uang dari uang tersedia, Ambil mengembalikannya. Keduanya bukan uang masuk/keluar,
   jadi total uang tidak berubah. Database menolak setoran atau pengambilan yang melebihi uangnya.
+- **Anggaran bulanan** (kartu di Dashboard): rencana per pos, tidak mengubah saldo. Uang keluar boleh diberi pos. Pos dan jumlahnya berlaku
+  terus sampai diubah; perubahan mulai berlaku bulan berjalan, bulan lalu tidak berubah. Lewat anggaran hanya diperingatkan, dan sisa tidak dibawa.
 - Tabel `wallets`, `transfers`, `categories`, dan `tasks` masih ada di database tetapi tidak punya menu. Transaksi baru otomatis memakai
   dompet bersama pertama ("Kas Keluarga") dan kategori "Lainnya".
 

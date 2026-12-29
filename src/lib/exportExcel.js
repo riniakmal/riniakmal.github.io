@@ -12,10 +12,10 @@ export async function exportTransactions(rows, { from, to, kind, term, totals })
   const { default: writeExcelFile } = await import('write-excel-file/browser')
 
   const transactions = [
-    [head('Tanggal'), head('Jenis'), head('Keterangan'), head('Jumlah (Rp)', 'right'), head('Dicatat oleh')],
+    [head('Tanggal'), head('Jenis'), head('Keterangan'), head('Pos'), head('Jumlah (Rp)', 'right'), head('Dicatat oleh')],
     ...rows.map((t) => [
       excelDate(t.tx_date), t.kind === 'in' ? 'Uang masuk' : 'Uang keluar',
-      { value: t.note || t.categories?.name || '-', type: String }, money(t.amount), { value: t.profiles?.full_name || '-', type: String },
+      { value: t.note || t.categories?.name || '-', type: String }, { value: t.budgets?.name || '-', type: String }, money(t.amount), { value: t.profiles?.full_name || '-', type: String },
     ]),
   ]
   const summary = [
@@ -31,7 +31,7 @@ export async function exportTransactions(rows, { from, to, kind, term, totals })
   ]
 
   await writeExcelFile([
-    { sheet: 'Transaksi', data: transactions, columns: [{ width: 13 }, { width: 13 }, { width: 40 }, { width: 16 }, { width: 24 }], stickyRowsCount: 1 },
+    { sheet: 'Transaksi', data: transactions, columns: [{ width: 13 }, { width: 13 }, { width: 40 }, { width: 20 }, { width: 16 }, { width: 24 }], stickyRowsCount: 1 },
     { sheet: 'Ringkasan', data: summary, columns: [{ width: 24 }, { width: 24 }] },
   ]).toFile(`transaksi_${from || 'awal'}_sd_${to || 'akhir'}.xlsx`)
 }

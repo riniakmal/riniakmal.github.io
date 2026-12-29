@@ -6,6 +6,7 @@ import { addMonths, isoDate, monthEnd, monthLabel, monthStart, rupiah } from '..
 import { Empty, PageHeader, QueryView, btn, card, iconBtn } from '../components/ui.jsx'
 import { MonthlyChart } from '../components/charts.jsx'
 import { TX_SELECT, TransactionForm, TransactionList } from '../components/Transactions.jsx'
+import { BudgetCard, fetchBudget } from '../components/Budget.jsx'
 import { SavingsCard } from '../components/Savings.jsx'
 import { applyScope } from '../lib/scope.js'
 
@@ -33,15 +34,16 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
   const [adding, setAdding] = useState(false)
 
   const query = useQuery(async () => {
-    const [summary, recent, notes] = await Promise.all([
+    const [summary, recent, notes, budget] = await Promise.all([
       run(supabase.rpc('dashboard_summary', { p_month: month, p_scope: 'all' })),
       run(applyScope(supabase.from('transactions').select(TX_SELECT), 'all', profile.id)
         .gte('tx_date', month).lte('tx_date', monthEnd(month))
         .order('tx_date', { ascending: false }).order('created_at', { ascending: false }).limit(5)),
       run(supabase.from('notes').select('id,title,note_items(is_done)').order('created_at', { ascending: false }).limit(30)),
+      fetchBudget(month),
     ])
     const open = notes.map((n) => ({ ...n, left: n.note_items.filter((i) => !i.is_done).length })).filter((n) => n.left)
-    return { summary, recent, notes: open.slice(0, 5) }
+    return { summary, recent, budget, notes: open.slice(0, 5) }
   }, [month, profile.id])
 
   return (
@@ -59,7 +61,7 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
       </div>
 
       <QueryView query={query}>
-        {({ summary, recent, notes }) => {
+        {({ summary, recent, notes, budget }) => {
           const now = summary.months.at(-1)
           const cash = summary.balance - summary.savings
           const prev = summary.months.at(-2)
@@ -71,6 +73,7 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
                 <Stat label="Uang masuk" value={rupiah(now.in)} sub={versus(now.in, prev.in)} icon={ArrowDownLeft} tone="bg-emerald-50 text-emerald-700" />
                 <Stat label="Uang keluar" value={rupiah(now.out)} sub={versus(now.out, prev.out)} icon={ArrowUpRight} tone="bg-rose-50 text-rose-600" />
               </div>
+              <BudgetCard budget={budget} income={now.in} title={month === monthStart() ? 'Anggaran bulan ini' : `Anggaran ${monthLabel(month)}`} canManage={profile.role !== 'user'} isCurrent={month === monthStart()} onSaved={(msg) => { notify(msg); query.reload() }} />
               <div className="grid items-start gap-4 lg:grid-cols-5">
                 <div className="min-w-0 space-y-4 lg:col-span-3">
                   <Panel title="6 bulan terakhir"><div className="p-4"><MonthlyChart months={summary.months} /></div></Panel>

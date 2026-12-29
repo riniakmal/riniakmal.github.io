@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Pencil, Trash2 } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
-import { formatDate, isoDate, rupiah } from '../lib/format.js'
+import { useQuery } from '../lib/hooks.js'
+import { formatDate, isoDate, monthStart, rupiah } from '../lib/format.js'
 import { AmountInput, Field, FormModal, PrivateBadge, Segmented, iconBtn, inputCls } from './ui.jsx'
+import { BudgetField, fetchBudget } from './Budget.jsx'
 import { SortTh, headCls } from './table.jsx'
 
-export const TX_SELECT = 'id,user_id,kind,amount,category_id,wallet_id,note,tx_date,is_shared,categories(name),profiles(full_name)'
+export const TX_SELECT = 'id,user_id,kind,amount,category_id,wallet_id,budget_id,note,tx_date,is_shared,categories(name),budgets(name),profiles(full_name)'
 
 /**
  * Kategori dan dompet tidak ditanyakan di formulir, tetapi tetap wajib di database:
@@ -22,11 +24,19 @@ function autoFields(kind, categories, wallets) {
 
 /** Tambah/ubah transaksi. `tx` kosong = tambah baru. */
 export function TransactionForm({ tx, categories, wallets, onClose, onSaved }) {
-  const [f, setF] = useState(() => ({ kind: tx?.kind ?? 'in', amount: tx?.amount ?? 0, note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate() }))
+  const [f, setF] = useState(() => ({ kind: tx?.kind ?? 'in', amount: tx?.amount ?? 0, note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate(), budget_id: tx?.budget_id ?? null }))
   const set = (patch) => setF((v) => ({ ...v, ...patch }))
 
+  // Pos mengikuti bulan tanggal transaksi. Pos lama yang sudah dihapus tetap bisa dipertahankan saat mengubah transaksinya.
+  const month = monthStart(f.tx_date || isoDate())
+  const budget = useQuery(() => fetchBudget(month), [month])
+  const items = [...(budget.data?.items ?? [])]
+  if (tx?.budget_id && !items.some((i) => i.id === tx.budget_id)) items.push({ id: tx.budget_id, name: tx.budgets?.name ?? 'Pos lama', amount: 0, spent: 0 })
+  const budgetId = f.kind === 'out' && (!budget.data || items.some((i) => i.id === f.budget_id)) ? f.budget_id : null
+  const own = (id) => (tx?.kind === 'out' && tx.budget_id === id && monthStart(tx.tx_date) === month ? tx.amount : 0)
+
   const save = async () => {
-    const row = { ...f, note: f.note.trim() }
+    const row = { ...f, note: f.note.trim(), budget_id: budgetId }
     if (!row.amount) throw new Error('Jumlah harus lebih dari 0.')
     if (!row.note) throw new Error('Keterangan wajib diisi.')
     if (tx) {
@@ -44,6 +54,7 @@ export function TransactionForm({ tx, categories, wallets, onClose, onSaved }) {
         <AmountInput autoFocus required large value={f.amount} onChange={(amount) => set({ amount })} />
       </Field>
       <Field label="Keterangan"><input required value={f.note} maxLength={200} onChange={(e) => set({ note: e.target.value })} placeholder={f.kind === 'in' ? 'Mis. gaji bulanan' : 'Mis. belanja mingguan'} className={inputCls} /></Field>
+      {f.kind === 'out' && items.length > 0 && <BudgetField items={items} value={budgetId} onChange={(budget_id) => set({ budget_id })} amount={f.amount} own={own} />}
       <Field label="Tanggal"><input type="date" required value={f.tx_date} onChange={(e) => set({ tx_date: e.target.value })} className={inputCls} /></Field>
     </FormModal>
   )
@@ -99,7 +110,7 @@ export function TransactionTable({ rows, sort, onSort, canEdit, onEdit, onDelete
           return (
             <tr key={t.id} className="h-12 transition hover:bg-sky-50/60">
               <td className="px-4 py-1.5 text-slate-600">{formatDate(t.tx_date)}</td>
-              <td className="px-4 py-1.5"><span className="line-clamp-2 break-words font-semibold text-slate-900" title={note}>{note}</span>{!t.is_shared && <PrivateBadge />}</td>
+              <td className="px-4 py-1.5"><span className="line-clamp-2 break-words font-semibold text-slate-900" title={note}>{note}</span>{t.budgets && <span className="text-xs text-slate-500">Pos {t.budgets.name}</span>}{!t.is_shared && <PrivateBadge />}</td>
               <td className="px-4 py-1.5"><span className={`rounded-md px-2 py-1 text-xs font-medium ${income ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{income ? 'Uang masuk' : 'Uang keluar'}</span></td>
               <td className="truncate px-4 py-1.5 text-slate-600" title={t.profiles?.full_name}>{t.profiles?.full_name}</td>
               <td className="whitespace-nowrap px-4 py-1.5 text-right"><Amount t={t} /></td>
@@ -125,7 +136,7 @@ export function TransactionList({ rows, canEdit, onEdit, onDelete }) {
             <div className="min-w-0 flex-1">
               <p className="line-clamp-2 break-words text-sm font-semibold text-slate-900">{t.note || t.categories?.name}</p>
               <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500">
-                <span>{formatDate(t.tx_date)}</span><span>• {t.profiles?.full_name}</span>{!t.is_shared && <PrivateBadge />}
+                <span>{formatDate(t.tx_date)}</span><span>• {t.profiles?.full_name}</span>{t.budgets && <span>• Pos {t.budgets.name}</span>}{!t.is_shared && <PrivateBadge />}
               </p>
             </div>
             <span className="shrink-0 text-sm"><Amount t={t} /></span>
