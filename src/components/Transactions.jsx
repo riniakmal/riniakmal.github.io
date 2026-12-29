@@ -21,7 +21,7 @@ function autoFields(kind, categories, wallets) {
 
 /** Tambah/ubah transaksi. `tx` kosong = tambah baru. */
 export function TransactionForm({ tx, categories, wallets, onClose, onSaved }) {
-  const [f, setF] = useState(() => ({ kind: tx?.kind ?? 'out', amount: tx?.amount ?? 0, note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate() }))
+  const [f, setF] = useState(() => ({ kind: tx?.kind ?? 'in', amount: tx?.amount ?? 0, note: tx?.note ?? '', tx_date: tx?.tx_date ?? isoDate() }))
   const set = (patch) => setF((v) => ({ ...v, ...patch }))
 
   const save = async () => {
