@@ -1,5 +1,5 @@
 /**
- * Membatasi kueri transaksi/tugas; aturannya sama dengan dashboard_summary di schema.sql.
+ * Membatasi kueri transaksi; aturannya sama dengan dashboard_summary di schema.sql.
  * 'all' sengaja tidak menampilkan catatan pribadi orang lain, bahkan untuk super admin.
  */
 export function applyScope(query, scope, myId) {

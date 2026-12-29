@@ -20,7 +20,12 @@ export function useQuery(fn, deps) {
     }
   }, deps)
   useEffect(() => { load(); return () => { latest.current++ } }, [load])
-  return { ...state, reload: load }
+  /** Mengubah data di layar tanpa memuat ulang; permintaan yang masih berjalan diabaikan. */
+  const mutate = (change) => {
+    latest.current++
+    setState((s) => ({ ...s, data: change(s.data), loading: false }))
+  }
+  return { ...state, reload: load, mutate }
 }
 
 /** Alamat halaman berbasis hash, mis. #/transaksi. */

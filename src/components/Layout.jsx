@@ -1,4 +1,4 @@
-import { ArrowLeftRight, LayoutDashboard, ListChecks, LogOut, ShieldCheck, UserRound, Wallet } from 'lucide-react'
+import { ArrowLeftRight, LayoutDashboard, LogOut, NotebookPen, ShieldCheck, UserRound, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase.js'
 import { iconBtn } from './ui.jsx'
 
@@ -7,7 +7,7 @@ export const ROLE_LABEL = { user: 'Anggota', admin: 'Admin', super_admin: 'Super
 const MENU = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['transaksi', 'Transaksi', ArrowLeftRight],
-  ['tugas', 'Tugas', ListChecks],
+  ['catatan', 'Catatan', NotebookPen],
   ['admin', 'Admin', ShieldCheck],
   ['akun', 'Akun', UserRound],
 ]

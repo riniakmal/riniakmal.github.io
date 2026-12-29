@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, ListChecks, Plus, Receipt, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, NotebookPen, Plus, Receipt, Wallet } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { addMonths, isoDate, monthEnd, monthLabel, monthStart, rupiah } from '../lib/format.js'
 import { Empty, PageHeader, QueryView, btn, card, iconBtn } from '../components/ui.jsx'
 import { MonthlyChart } from '../components/charts.jsx'
 import { TX_SELECT, TransactionForm, TransactionList } from '../components/Transactions.jsx'
-import { DueLabel } from './TasksPage.jsx'
 import { applyScope } from '../lib/scope.js'
 
 function Stat({ label, value, sub, icon: Icon, tone }) {
@@ -33,15 +32,15 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
   const [adding, setAdding] = useState(false)
 
   const query = useQuery(async () => {
-    const [summary, recent, tasks] = await Promise.all([
+    const [summary, recent, notes] = await Promise.all([
       run(supabase.rpc('dashboard_summary', { p_month: month, p_scope: 'all' })),
       run(applyScope(supabase.from('transactions').select(TX_SELECT), 'all', profile.id)
         .gte('tx_date', month).lte('tx_date', monthEnd(month))
         .order('tx_date', { ascending: false }).order('created_at', { ascending: false }).limit(5)),
-      run(applyScope(supabase.from('tasks').select('id,title,due_date'), 'all', profile.id)
-        .eq('is_done', false).order('due_date', { nullsFirst: false }).order('created_at').limit(5)),
+      run(supabase.from('notes').select('id,title,note_items(is_done)').order('created_at', { ascending: false }).limit(30)),
     ])
-    return { summary, recent, tasks }
+    const open = notes.map((n) => ({ ...n, left: n.note_items.filter((i) => !i.is_done).length })).filter((n) => n.left)
+    return { summary, recent, notes: open.slice(0, 5) }
   }, [month, profile.id])
 
   return (
@@ -59,7 +58,7 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
       </div>
 
       <QueryView query={query}>
-        {({ summary, recent, tasks }) => {
+        {({ summary, recent, notes }) => {
           const now = summary.months.at(-1)
           const prev = summary.months.at(-2)
           return (
@@ -75,8 +74,8 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
                   <Panel title="Transaksi terakhir" link="#/transaksi">{recent.length ? <TransactionList rows={recent} /> : <Empty icon={Receipt}>Belum ada transaksi bulan ini.</Empty>}</Panel>
                 </div>
                 <div className="min-w-0 lg:col-span-2">
-                  <Panel title="Tugas belum selesai" link="#/tugas">
-                    {tasks.length ? <ul className="divide-y divide-sky-50">{tasks.map((t) => <li key={t.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><span className="min-w-0 truncate font-medium">{t.title}</span><DueLabel date={t.due_date} /></li>)}</ul> : <Empty icon={ListChecks}>Semua tugas sudah beres.</Empty>}
+                  <Panel title="Catatan belum selesai" link="#/catatan">
+                    {notes.length ? <ul className="divide-y divide-sky-50">{notes.map((n) => <li key={n.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><span className="min-w-0 truncate font-medium">{n.title}</span><span className="shrink-0 text-xs text-slate-500">{n.left} belum</span></li>)}</ul> : <Empty icon={NotebookPen}>Tidak ada yang perlu diselesaikan.</Empty>}
                   </Panel>
                 </div>
               </div>

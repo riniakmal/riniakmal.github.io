@@ -93,6 +93,22 @@ create table if not exists public.opening_balances (
   created_at timestamptz not null default now()
 );
 
+-- Catatan (mis. daftar belanja): judul + isi yang bisa dicentang. Dipakai bersama semua anggota.
+create table if not exists public.notes (
+  id bigint generated always as identity primary key,
+  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  title text not null check (length(trim(title)) between 1 and 80),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.note_items (
+  id bigint generated always as identity primary key,
+  note_id bigint not null references public.notes (id) on delete cascade,
+  text text not null check (length(trim(text)) between 1 and 200),
+  is_done boolean not null default false
+);
+create index if not exists note_items_note_idx on public.note_items (note_id);
+
+-- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
 create table if not exists public.tasks (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
@@ -327,6 +343,8 @@ alter table public.tasks enable row level security;
 alter table public.wallets enable row level security;
 alter table public.transfers enable row level security;
 alter table public.opening_balances enable row level security;
+alter table public.notes enable row level security;
+alter table public.note_items enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select to authenticated
@@ -364,6 +382,24 @@ create policy opening_balances_update on public.opening_balances for update to a
 drop policy if exists opening_balances_delete on public.opening_balances;
 create policy opening_balances_delete on public.opening_balances for delete to authenticated
   using ((select public.is_admin()));
+
+-- Catatan: semua anggota boleh melihat, menambah, mengubah, dan mencentang;
+-- satu catatan utuh hanya bisa dihapus pembuatnya atau super admin.
+drop policy if exists notes_select on public.notes;
+create policy notes_select on public.notes for select to authenticated
+  using ((select public.is_active_user()));
+drop policy if exists notes_insert on public.notes;
+create policy notes_insert on public.notes for insert to authenticated
+  with check ((select public.is_active_user()) and user_id = (select auth.uid()));
+drop policy if exists notes_update on public.notes;
+create policy notes_update on public.notes for update to authenticated
+  using ((select public.is_active_user())) with check ((select public.is_active_user()));
+drop policy if exists notes_delete on public.notes;
+create policy notes_delete on public.notes for delete to authenticated
+  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
+drop policy if exists note_items_all on public.note_items;
+create policy note_items_all on public.note_items for all to authenticated
+  using ((select public.is_active_user())) with check ((select public.is_active_user()));
 
 -- Transaksi: bersama terlihat semua anggota; diubah/dihapus hanya oleh pemilik atau super admin.
 drop policy if exists transactions_select on public.transactions;
@@ -429,7 +465,8 @@ create policy tasks_delete on public.tasks for delete to authenticated
 -- HAK AKSES (eksplisit; user_id, peran, dan status tidak bisa diubah langsung)
 -- ---------------------------------------------------------------------------
 
-revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances from anon, authenticated;
+revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances,
+  public.notes, public.note_items from anon, authenticated;
 grant select, update (full_name) on public.profiles to authenticated;
 grant select, delete, insert (kind, name, is_active), update (name, is_active) on public.categories to authenticated;
 grant select, delete,
@@ -442,6 +479,8 @@ grant select, delete, insert (name, kind, opening_balance, is_shared, is_active)
       update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
 grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
 grant select, delete, insert (name, amount), update (name, amount) on public.opening_balances to authenticated;
+grant select, delete, insert (title), update (title) on public.notes to authenticated;
+grant select, delete, insert (note_id, text), update (text, is_done) on public.note_items to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"
 
 revoke execute on all functions in schema public from public, anon, authenticated;

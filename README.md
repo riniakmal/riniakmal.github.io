@@ -1,6 +1,6 @@
 # Catatan Keuangan
 
-Pencatatan uang masuk/keluar, dan checklist tugas untuk keluarga. React + Vite + Tailwind, backend Supabase.
+Pencatatan uang masuk/keluar, dan catatan belanja/checklist untuk keluarga. React + Vite + Tailwind, backend Supabase.
 
 ## Peran
 
@@ -8,16 +8,16 @@ Pencatatan uang masuk/keluar, dan checklist tugas untuk keluarga. React + Vite +
 |---|---|
 | **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi |
 | **Admin** | Mengelola saldo awal. Tidak bisa melihat catatan pribadi orang lain |
-| **Anggota** | Mencatat transaksi dan tugas |
+| **Anggota** | Mencatat transaksi dan catatan |
 
-Semua transaksi dan tugas baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
-Transaksi hanya bisa diubah pemiliknya atau super admin; tugas boleh dicentang dan diubah siapa saja.
+Semua transaksi dan catatan baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
+Transaksi hanya bisa diubah pemiliknya atau super admin; catatan boleh diisi, dicentang, dan diubah siapa saja, tetapi hanya dihapus pembuatnya atau super admin.
 
 ## Transaksi dan saldo
 
 - Transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama.
 - **Saldo awal** (menu Admin) adalah uang yang sudah ada sebelum mulai mencatat. Menambah saldo, tidak dihitung sebagai uang masuk.
-- Tabel `wallets`, `transfers`, dan `categories` masih ada di database tetapi tidak punya menu. Transaksi baru otomatis memakai
+- Tabel `wallets`, `transfers`, `categories`, dan `tasks` masih ada di database tetapi tidak punya menu. Transaksi baru otomatis memakai
   dompet bersama pertama ("Kas Keluarga") dan kategori "Lainnya".
 
 Setiap kali `supabase/schema.sql` berubah, jalankan ulang seluruh isinya di SQL Editor. Aman dijalankan berulang.
