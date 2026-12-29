@@ -66,24 +66,24 @@ function Item({ item, onToggle, onRemove }) {
   )
 }
 
-/** Isi checklist. Perubahan langsung tampil, lalu disimpan. */
-function ListBody({ note, setNote, attempt }) {
+/** Isi checklist. Perubahan langsung tampil, lalu disimpan. `addRef` menambahkan barang yang masih terketik. */
+function ListBody({ note, setNote, attempt, addRef }) {
   const [text, setText] = useState('')
   const todo = note.note_items.filter((i) => !i.is_done)
   const done = note.note_items.filter((i) => i.is_done)
   const setItems = (fn) => setNote((n) => ({ ...n, note_items: fn(n.note_items) }))
 
-  const add = (e) => {
-    e.preventDefault()
+  const add = async () => {
     const value = text.trim()
-    if (!value) return
+    if (!value) return true
     setText('')
-    attempt(async () => {
+    return attempt(async () => {
       const item = await run(supabase.from('note_items').insert({ note_id: note.id, text: value }).select('id,text,is_done').single())
       // Pembaruan langsung bisa lebih dulu memuat barang yang sama.
       setItems((items) => (items.some((i) => i.id === item.id) ? items : [...items, item]))
     }, () => setText((now) => now || value))
   }
+  useEffect(() => { addRef.current = add })
   const toggle = (item) => {
     const is_done = !item.is_done
     setItems((items) => items.map((i) => (i.id === item.id ? { ...i, is_done } : i)))
@@ -96,7 +96,7 @@ function ListBody({ note, setNote, attempt }) {
 
   return (
     <>
-      <form onSubmit={add} className="flex gap-2">
+      <form onSubmit={(e) => { e.preventDefault(); add() }} className="flex gap-2">
         <input autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mis. beras 5 kg" className={inputCls} />
         <button type="submit" disabled={!text.trim()} className={`${btn.primary} shrink-0`} aria-label="Tambahkan"><Plus size={18} /></button>
       </form>
@@ -124,6 +124,7 @@ function useAutosave(note, setNote, track) {
   const pending = useRef(null)
   const timer = useRef(0)
   const queue = useRef(Promise.resolve())
+  const failed = useRef(null)
 
   const flush = () => {
     clearTimeout(timer.current)
@@ -141,6 +142,7 @@ function useAutosave(note, setNote, track) {
   }
   const change = (body, onError) => {
     pending.current = body
+    failed.current = onError
     setDraft(body)
     clearTimeout(timer.current)
     timer.current = setTimeout(() => flush().catch(onError), 800)
@@ -150,8 +152,11 @@ function useAutosave(note, setNote, track) {
   useEffect(() => { flushRef.current = flush })
   useEffect(() => {
     const warn = (e) => { if (pending.current !== null) e.preventDefault() }
+    // Pindah aplikasi di HP: simpan segera, karena halaman bisa dimatikan tanpa peringatan.
+    const onHidden = () => { if (document.visibilityState === 'hidden' && pending.current !== null) flushRef.current().catch((e) => failed.current?.(e)) }
     window.addEventListener('beforeunload', warn)
-    return () => { window.removeEventListener('beforeunload', warn); flushRef.current().catch(() => {}) }
+    document.addEventListener('visibilitychange', onHidden)
+    return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('visibilitychange', onHidden); flushRef.current().catch(() => {}) }
   }, [])
   return { value: draft ?? note.body, dirty: draft !== null, change, flush }
 }
@@ -160,10 +165,11 @@ function useAutosave(note, setNote, track) {
 function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete }) {
   const [error, setError] = useState('')
   const body = useAutosave(note, setNote, track)
+  const addRef = useRef(null)
 
   const attempt = async (action, undo) => {
     setError('')
-    try { await track(action) } catch (e) { setError(errMsg(e)); undo?.(); reload() }
+    try { await track(action); return true } catch (e) { setError(errMsg(e)); undo?.(); reload(); return false }
   }
   const rename = (title) => {
     setNote((n) => ({ ...n, title }))
@@ -174,17 +180,19 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
   const leave = async (then) => {
     try { await body.flush(); then() } catch (e) { textError(e) }
   }
+  const close = async () => { if (!addRef.current || await addRef.current()) leave(onClose) }
 
   return (
-    <Modal title={note.title} heading={<EditableTitle title={note.title} onSave={rename} />} onClose={() => leave(onClose)}>
+    <Modal title={note.title} heading={<EditableTitle title={note.title} onSave={rename} />} onClose={close}>
       {error && <div className="mb-3"><Notice>{error}</Notice></div>}
-      {note.kind === 'list' ? <ListBody note={note} setNote={setNote} attempt={attempt} /> : (
+      {note.kind === 'list' ? <ListBody note={note} setNote={setNote} attempt={attempt} addRef={addRef} /> : (
         <textarea autoFocus aria-label="Isi catatan" rows={12} maxLength={10000} value={body.value} placeholder="Tulis apa saja di sini…"
           onChange={(e) => { setError(''); body.change(e.target.value, textError) }} className={`${inputCls} resize-y leading-relaxed`} />
       )}
       <div className="mt-5 flex min-h-9 items-center gap-2 border-t border-sky-100 pt-4">
         <span className="min-w-0 flex-1 truncate text-xs text-slate-500">Dibuat {note.profiles?.full_name}{note.kind === 'text' && ` • ${body.dirty ? 'Menyimpan…' : 'Tersimpan'}`}</span>
         {canDelete && <button className={iconBtn} onClick={() => leave(onDelete)} aria-label="Hapus catatan" title="Hapus catatan"><Trash2 size={16} /></button>}
+        <button className={`${btn.primary} shrink-0`} onClick={close}>Selesai</button>
       </div>
     </Modal>
   )
