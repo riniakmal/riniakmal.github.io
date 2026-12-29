@@ -13,6 +13,34 @@ const ACTIONS = {
   delete: ['Hapus', Trash2, 'bg-rose-50 text-rose-700'],
 }
 
+/** Bagian yang berbeda dari dua tulisan, dengan sedikit teks di sekitarnya supaya konteksnya terbaca. */
+function changedParts(before, after) {
+  const max = Math.min(before.length, after.length)
+  let start = 0
+  while (start < max && before[start] === after[start]) start++
+  let end = 0
+  while (end < max - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++
+  const from = Math.max(0, start - 40)
+  return [before, after].map((text) => {
+    const to = Math.min(text.length, text.length - end + 40)
+    return `${from > 0 ? '…' : ''}${text.slice(from, to).trim()}${to < text.length ? '…' : ''}`
+  })
+}
+
+function BeforeAfter({ before, after }) {
+  const parts = changedParts(before, after)
+  return (
+    <dl className="mt-1.5 grid gap-2 text-sm sm:grid-cols-2">
+      {[['Sebelum', 'bg-rose-50'], ['Sesudah', 'bg-emerald-50']].map(([label, tone], i) => (
+        <div key={label} className={`min-w-0 rounded-lg px-3 py-2 ${tone}`}>
+          <dt className="text-xs font-semibold text-slate-600">{label}</dt>
+          <dd className="line-clamp-5 whitespace-pre-line break-words text-slate-800">{parts[i] || '(kosong)'}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function Row({ log }) {
   const [label, Icon, tone] = ACTIONS[log.action]
   return (
@@ -21,6 +49,7 @@ function Row({ log }) {
       <div className="min-w-0 flex-1">
         <p className="break-words text-sm font-semibold text-slate-900">{log.description}</p>
         {log.detail && <p className="mt-0.5 break-words text-sm text-slate-600">{log.detail}</p>}
+        {log.new_text != null && log.old_text !== log.new_text && <BeforeAfter before={log.old_text} after={log.new_text} />}
         <p className="mt-1 text-xs text-slate-500">{formatDateTime(log.created_at)} • {log.actor_name || 'Sistem'} • {AREAS[log.area]}</p>
       </div>
     </li>
@@ -34,7 +63,7 @@ export default function ActivityPage({ members }) {
   const set = (patch) => { setF((v) => ({ ...v, ...patch })); setPage(0) }
 
   const query = useQuery(() => {
-    let q = supabase.from('activity_logs').select('id,created_at,actor_name,area,action,description,detail', { count: 'exact' })
+    let q = supabase.from('activity_logs').select('*', { count: 'exact' })
     // Batas hari memakai jam setempat, bukan UTC.
     if (f.from) q = q.gte('created_at', new Date(`${f.from}T00:00:00`).toISOString())
     if (f.to) q = q.lte('created_at', new Date(`${f.to}T23:59:59.999`).toISOString())

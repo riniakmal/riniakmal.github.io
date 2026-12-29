@@ -125,6 +125,9 @@ create table if not exists public.activity_logs (
   description text not null,
   detail text not null default ''
 );
+-- Tulisan catatan sebelum dan sesudah diubah (perubahan lain cukup di description/detail).
+alter table public.activity_logs add column if not exists old_text text;
+alter table public.activity_logs add column if not exists new_text text;
 create index if not exists activity_logs_created_idx on public.activity_logs (created_at desc, id desc);
 
 -- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
@@ -360,15 +363,16 @@ returns text language sql immutable set search_path = '' as $$
   select 'Rp ' || replace(to_char(n, 'FM999,999,999,999,999'), ',', '.')
 $$;
 
--- "nama: lama → baru", atau null bila tidak berubah.
+-- "nama dari lama menjadi baru", atau null bila tidak berubah.
 create or replace function public.log_diff(p_name text, p_old text, p_new text)
 returns text language sql immutable set search_path = '' as $$
-  select case when p_old is distinct from p_new then p_name || ': ' || p_old || ' → ' || p_new end
+  select case when p_old is distinct from p_new then p_name || ' dari ' || p_old || ' menjadi ' || p_new end
 $$;
 
--- p_merge: perubahan yang sama oleh orang yang sama dalam 10 menit terakhir digabung menjadi satu baris
--- (tulisan catatan tersimpan otomatis tiap berhenti mengetik).
-create or replace function public.log_activity(p_area text, p_action text, p_record text, p_description text, p_detail text default '', p_merge boolean default false)
+-- p_old/p_new diisi untuk tulisan catatan, yang tersimpan otomatis tiap berhenti mengetik: perubahan oleh orang
+-- yang sama dalam 10 menit terakhir digabung menjadi satu baris, dengan tulisan awal tetap dipertahankan.
+drop function if exists public.log_activity(text, text, text, text, text, boolean); -- versi lama
+create or replace function public.log_activity(p_area text, p_action text, p_record text, p_description text, p_detail text default '', p_old text default null, p_new text default null)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v_actor uuid := auth.uid();
@@ -377,15 +381,15 @@ begin
   if v_actor is null and current_setting('role', true) = 'service_role' then
     select id into v_actor from public.profiles where role = 'super_admin';
   end if;
-  if p_merge then
-    update public.activity_logs set created_at = now()
+  if p_new is not null then
+    update public.activity_logs set created_at = now(), new_text = p_new
      where id = (select max(id) from public.activity_logs
                  where area = p_area and record_id = p_record and actor_id = v_actor and description = p_description
-                   and created_at > now() - interval '10 minutes');
+                   and new_text = p_old and created_at > now() - interval '10 minutes');
     if found then return; end if;
   end if;
-  insert into public.activity_logs (actor_id, actor_name, area, action, record_id, description, detail)
-  values (v_actor, coalesce((select full_name from public.profiles where id = v_actor), ''), p_area, p_action, p_record, p_description, coalesce(p_detail, ''));
+  insert into public.activity_logs (actor_id, actor_name, area, action, record_id, description, detail, old_text, new_text)
+  values (v_actor, coalesce((select full_name from public.profiles where id = v_actor), ''), p_area, p_action, p_record, p_description, coalesce(p_detail, ''), p_old, p_new);
 end
 $$;
 
@@ -446,6 +450,8 @@ create trigger opening_balances_log after insert or update or delete on public.o
 
 create or replace function public.log_notes()
 returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  colors jsonb := '{"white": "putih", "blue": "biru", "green": "hijau", "yellow": "kuning", "orange": "oranye", "pink": "merah muda", "purple": "ungu", "gray": "abu-abu"}';
 begin
   if tg_op = 'DELETE' then
     perform public.log_activity('catatan', 'delete', old.id::text, 'Menghapus catatan "' || old.title || '"',
@@ -458,13 +464,14 @@ begin
     return null;
   end if;
   if old.title <> new.title then
-    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah judul catatan "' || old.title || '" menjadi "' || new.title || '"');
+    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah judul catatan dari "' || old.title || '" menjadi "' || new.title || '"');
   end if;
   if old.body <> new.body then
-    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah isi catatan "' || new.title || '"', '', true);
+    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah isi catatan "' || new.title || '"', '', old.body, new.body);
   end if;
   if old.color <> new.color then
-    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah warna catatan "' || new.title || '"', '', true);
+    perform public.log_activity('catatan', 'update', new.id::text, 
+      'Mengubah warna latar catatan "' || new.title || '" dari ' || (colors ->> old.color) || ' menjadi ' || (colors ->> new.color));
   end if;
   return null;
 end
@@ -491,11 +498,12 @@ begin
     perform public.log_activity('catatan', 'delete', v_note::text, 'Menghapus "' || old.text || '" dari catatan ' || v_title);
   else
     if old.text <> new.text then
-      perform public.log_activity('catatan', 'update', v_note::text, 'Mengubah "' || old.text || '" menjadi "' || new.text || '" di catatan ' || v_title);
+      perform public.log_activity('catatan', 'update', v_note::text, 'Mengubah nama barang dari "' || old.text || '" menjadi "' || new.text || '" di catatan ' || v_title);
     end if;
     if old.is_done <> new.is_done then
       perform public.log_activity('catatan', 'update', v_note::text,
-        case when new.is_done then 'Mencentang "' else 'Membatalkan centang "' end || new.text || '" di catatan ' || v_title);
+        case when new.is_done then 'Mencentang "' else 'Membatalkan centang "' end || new.text || '" di catatan ' || v_title,
+        public.log_diff('status', case when old.is_done then 'sudah' else 'belum' end, case when new.is_done then 'sudah' else 'belum' end));
     end if;
   end if;
   return null;
