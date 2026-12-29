@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { KeyRound, Pencil, PiggyBank, Plus, Trash2, UserPlus } from 'lucide-react'
+import { KeyRound, Pencil, Coins, Plus, Trash2, UserPlus } from 'lucide-react'
 import { manageUser, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { rupiah } from '../lib/format.js'
@@ -122,7 +122,7 @@ function OpeningCard({ notify }) {
               </div>
               <button className={`${btn.primary} shrink-0`} onClick={() => setModal({ type: 'form' })}><Plus size={17} /> Tambah</button>
             </div>
-            {rows.length === 0 ? <Empty icon={PiggyBank}>Belum ada saldo awal.</Empty> : (
+            {rows.length === 0 ? <Empty icon={Coins}>Belum ada saldo awal.</Empty> : (
               <ul className="divide-y divide-sky-50">
                 {rows.map((r) => (
                   <li key={r.id} className="flex items-center gap-3 px-4 py-2 text-sm">
