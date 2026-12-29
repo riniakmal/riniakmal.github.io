@@ -1,6 +1,6 @@
 # Catatan Keuangan
 
-Pencatatan uang masuk/keluar, dan catatan belanja/checklist untuk keluarga. React + Vite + Tailwind, backend Supabase.
+Pencatatan uang masuk/keluar, dan catatan (checklist atau tulisan bebas) untuk keluarga. React + Vite + Tailwind, backend Supabase.
 
 ## Peran
 

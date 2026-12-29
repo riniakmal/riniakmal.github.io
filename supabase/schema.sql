@@ -93,13 +93,15 @@ create table if not exists public.opening_balances (
   created_at timestamptz not null default now()
 );
 
--- Catatan (mis. daftar belanja): judul + isi yang bisa dicentang. Dipakai bersama semua anggota.
+-- Catatan: kind 'list' = checklist (isinya di note_items), 'text' = tulisan bebas (isinya di body). Dipakai bersama semua anggota.
 create table if not exists public.notes (
   id bigint generated always as identity primary key,
   user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
   title text not null check (length(trim(title)) between 1 and 80),
   created_at timestamptz not null default now()
 );
+alter table public.notes add column if not exists kind text not null default 'list' check (kind in ('list', 'text'));
+alter table public.notes add column if not exists body text not null default '' check (length(body) <= 10000);
 create table if not exists public.note_items (
   id bigint generated always as identity primary key,
   note_id bigint not null references public.notes (id) on delete cascade,
@@ -479,7 +481,7 @@ grant select, delete, insert (name, kind, opening_balance, is_shared, is_active)
       update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
 grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
 grant select, delete, insert (name, amount), update (name, amount) on public.opening_balances to authenticated;
-grant select, delete, insert (title), update (title) on public.notes to authenticated;
+grant select, delete, insert (title, kind), update (title, body) on public.notes to authenticated;
 grant select, delete, insert (note_id, text), update (text, is_done) on public.note_items to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"
 
