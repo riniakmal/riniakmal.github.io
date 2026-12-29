@@ -1,10 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlignLeft, Check, ListChecks, NotebookPen, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { AlignLeft, Check, ListChecks, NotebookPen, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { useLiveTables, useQuery } from '../lib/hooks.js'
 import { Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 const PREVIEW = 4
+
+/** Kolom teks dengan X merah untuk mengosongkan sekaligus. */
+function ClearableInput({ value, onChange, clearLabel, className = '', ...props }) {
+  const ref = useRef(null)
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input ref={ref} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} ${value ? '!pr-11' : ''} ${className}`} {...props} />
+      {value && (
+        <button type="button" onClick={() => { onChange(''); ref.current.focus() }} aria-label={clearLabel} title={clearLabel}
+          className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><X size={18} strokeWidth={2.5} /></button>
+      )}
+    </div>
+  )
+}
 
 function NoteForm({ onClose, onSaved }) {
   const [title, setTitle] = useState('')
@@ -96,7 +110,6 @@ function Item({ item, onToggle, onRename, onRemove }) {
 /** Isi checklist. Perubahan langsung tampil, lalu disimpan. `addRef` menambahkan barang yang masih terketik. */
 function ListBody({ note, setNote, attempt, addRef }) {
   const [text, setText] = useState('')
-  const input = useRef(null)
   const todo = note.note_items.filter((i) => !i.is_done)
   const done = note.note_items.filter((i) => i.is_done)
   const setItems = (fn) => setNote((n) => ({ ...n, note_items: fn(n.note_items) }))
@@ -129,13 +142,7 @@ function ListBody({ note, setNote, attempt, addRef }) {
   return (
     <>
       <form onSubmit={(e) => { e.preventDefault(); add() }} className="flex gap-2">
-        <div className="relative min-w-0 flex-1">
-          <input ref={input} autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mis. beras 5 kg" className={`${inputCls} ${text ? '!pr-11' : ''}`} />
-          {text && (
-            <button type="button" onClick={() => { setText(''); input.current.focus() }} aria-label="Kosongkan tulisan" title="Kosongkan tulisan"
-              className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><X size={18} strokeWidth={2.5} /></button>
-          )}
-        </div>
+        <ClearableInput autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={setText} clearLabel="Kosongkan tulisan" placeholder="Mis. beras 5 kg" />
         <button type="submit" disabled={!text.trim()} className={`${btn.primary} shrink-0`} aria-label="Tambahkan"><Plus size={18} /></button>
       </form>
       <section aria-label="Belum" className="mt-5">
@@ -236,18 +243,42 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
   )
 }
 
-function NoteCard({ note, onOpen }) {
+/** Menandai kata yang dicari di dalam teks. */
+function Mark({ text, words }) {
+  if (!words.length) return text
+  const pattern = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
+  return text.split(pattern).map((part, i) => (i % 2 ? <mark key={i} className="rounded bg-amber-200 text-inherit">{part}</mark> : part))
+}
+
+const hasAny = (text, words) => words.some((w) => text.toLowerCase().includes(w))
+/** Cocok bila semua kata ada di judul, tulisan, atau barang (termasuk yang sudah dicentang). */
+const matches = (note, words) => {
+  const all = [note.title, note.body, ...note.note_items.map((i) => i.text)].join('\n').toLowerCase()
+  return words.every((w) => all.includes(w))
+}
+
+/** Kartu catatan. Saat mencari, cuplikannya menampilkan bagian yang cocok. */
+function NoteCard({ note, words, onOpen }) {
   const todo = note.note_items.filter((i) => !i.is_done)
   const total = note.note_items.length
+  const found = note.note_items.filter((i) => hasAny(i.text, words))
+  const items = found.length ? found : todo
+  const lines = note.body.trim().split('\n')
+  const body = lines.slice(Math.max(0, lines.findIndex((l) => hasAny(l, words)))).join('\n')
   return (
     <button onClick={onOpen} className={`${card} flex h-full w-full flex-col p-4 text-left transition hover:border-sky-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500`}>
-      <span className="block w-full break-words font-semibold text-slate-900">{note.title}</span>
-      {note.kind === 'text' && (note.body.trim()
-        ? <span className="mt-2 line-clamp-5 w-full whitespace-pre-line break-words text-sm text-slate-600">{note.body.trim()}</span>
+      <span className="block w-full break-words font-semibold text-slate-900"><Mark text={note.title} words={words} /></span>
+      {note.kind === 'text' && (body
+        ? <span className="mt-2 line-clamp-5 w-full whitespace-pre-line break-words text-sm text-slate-600"><Mark text={body} words={words} /></span>
         : <span className="mt-3 block text-xs font-medium text-sky-800">Masih kosong</span>)}
       {note.kind === 'list' && <><span className="mt-2 block w-full flex-1 space-y-1 text-sm text-slate-600">
-        {todo.slice(0, PREVIEW).map((i) => <span key={i.id} className="flex items-center gap-2"><span className="h-3.5 w-3.5 shrink-0 rounded border-2 border-sky-300" /><span className="truncate">{i.text}</span></span>)}
-        {todo.length > PREVIEW && <span className="block text-xs text-slate-500">+{todo.length - PREVIEW} lainnya</span>}
+        {items.slice(0, PREVIEW).map((i) => (
+          <span key={i.id} className="flex items-center gap-2">
+            <span className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border-2 border-sky-300 ${i.is_done ? 'bg-sky-300 text-sky-950' : ''}`}>{i.is_done && <Check size={10} strokeWidth={4} />}</span>
+            <span className={`truncate ${i.is_done ? 'line-through' : ''}`}><Mark text={i.text} words={words} /></span>
+          </span>
+        ))}
+        {items.length > PREVIEW && <span className="block text-xs text-slate-500">+{items.length - PREVIEW} lainnya</span>}
       </span>
       <span className="mt-3 block text-xs font-medium text-sky-800">{total === 0 ? 'Masih kosong' : todo.length === 0 ? 'Semua selesai' : `${total - todo.length} dari ${total} selesai`}</span></>}
     </button>
@@ -257,6 +288,8 @@ function NoteCard({ note, onOpen }) {
 export default function NotesPage({ profile, notify }) {
   const [openId, setOpenId] = useState(null)
   const [mode, setMode] = useState(null) // 'new' | 'delete'
+  const [search, setSearch] = useState('')
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   const query = useQuery(async () => {
     const notes = await run(supabase.from('notes').select('id,user_id,title,kind,body,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
     return notes.map((n) => ({ ...n, note_items: n.note_items.sort((a, b) => a.id - b.id) }))
@@ -277,7 +310,7 @@ export default function NotesPage({ profile, notify }) {
   const note = query.data?.find((n) => n.id === openId)
 
   const setNote = (fn) => query.mutate((notes) => notes.map((n) => (n.id === openId ? fn(n) : n)))
-  const saved = async (id) => { await query.reload(); setOpenId(id); setMode(null) }
+  const saved = async (id) => { await query.reload(); setSearch(''); setOpenId(id); setMode(null) }
   const remove = async () => {
     await run(supabase.from('notes').delete().eq('id', note.id).select('id').single())
     setMode(null)
@@ -292,9 +325,21 @@ export default function NotesPage({ profile, notify }) {
         <button className={btn.primary} onClick={() => setMode('new')}><Plus size={17} /> Tambah catatan</button>
       </PageHeader>
       <QueryView query={query}>
-        {(notes) => (notes.length === 0
-          ? <div className={card}><Empty icon={NotebookPen}>Belum ada catatan.</Empty></div>
-          : <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{notes.map((n) => <li key={n.id}><NoteCard note={n} onOpen={() => { setOpenId(n.id); query.reload() }} /></li>)}</ul>)}
+        {(notes) => {
+          if (notes.length === 0) return <div className={card}><Empty icon={NotebookPen}>Belum ada catatan.</Empty></div>
+          const shown = notes.filter((n) => matches(n, words))
+          return (
+            <>
+              <div className="relative mb-4 flex sm:max-w-sm">
+                <Search size={16} className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
+                <ClearableInput aria-label="Cari catatan" enterKeyHint="search" value={search} onChange={setSearch} clearLabel="Kosongkan pencarian" placeholder="Cari judul atau isi catatan" className="!pl-9" />
+              </div>
+              {shown.length === 0
+                ? <div className={card}><Empty icon={Search}>Tidak ada catatan yang cocok.</Empty></div>
+                : <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{shown.map((n) => <li key={n.id}><NoteCard note={n} words={words} onOpen={() => { setOpenId(n.id); query.reload() }} /></li>)}</ul>}
+            </>
+          )
+        }}
       </QueryView>
 
       {mode === 'new' && <NoteForm onClose={() => setMode(null)} onSaved={saved} />}
