@@ -1,4 +1,4 @@
-import { ArrowLeftRight, LayoutDashboard, LogOut, NotebookPen, ShieldCheck, UserRound, Wallet } from 'lucide-react'
+import { ArrowLeftRight, History, LayoutDashboard, LogOut, NotebookPen, ShieldCheck, UserRound, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase.js'
 import { iconBtn } from './ui.jsx'
 
@@ -9,8 +9,11 @@ const MENU = [
   ['transaksi', 'Transaksi', ArrowLeftRight],
   ['catatan', 'Catatan', NotebookPen],
   ['admin', 'Admin', ShieldCheck],
+  ['aktivitas', 'Aktivitas', History],
   ['akun', 'Akun', UserRound],
 ]
+/** Menu Admin untuk admin & super admin, Aktivitas khusus super admin. */
+export const canOpen = (route, role) => (route === 'aktivitas' ? role === 'super_admin' : route !== 'admin' || role !== 'user')
 
 const Brand = () => (
   <div className="flex items-center gap-2.5">
@@ -20,7 +23,7 @@ const Brand = () => (
 )
 
 export default function Layout({ route, profile, children }) {
-  const menu = MENU.filter(([k]) => k !== 'admin' || profile.role !== 'user')
+  const menu = MENU.filter(([k]) => canOpen(k, profile.role))
   const logout = () => supabase.auth.signOut({ scope: 'local' })
   return (
     <div className="min-h-dvh lg:pl-60">

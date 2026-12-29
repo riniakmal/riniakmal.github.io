@@ -3,17 +3,18 @@ import { LogOut } from 'lucide-react'
 import { run, supabase } from './lib/supabase.js'
 import { useQuery, useRoute } from './lib/hooks.js'
 import { Notice, Spinner, Toast, btn } from './components/ui.jsx'
-import Layout from './components/Layout.jsx'
+import Layout, { canOpen } from './components/Layout.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import TransactionsPage from './pages/TransactionsPage.jsx'
 import NotesPage from './pages/NotesPage.jsx'
 import AdminPage from './pages/AdminPage.jsx'
+import ActivityPage from './pages/ActivityPage.jsx'
 import AccountPage from './pages/AccountPage.jsx'
 
 const Center = ({ children }) => <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-4 p-4 text-sky-700">{children}</div>
 
-const PAGES = { dashboard: DashboardPage, transaksi: TransactionsPage, catatan: NotesPage, admin: AdminPage, akun: AccountPage }
+const PAGES = { dashboard: DashboardPage, transaksi: TransactionsPage, catatan: NotesPage, admin: AdminPage, aktivitas: ActivityPage, akun: AccountPage }
 
 function SignedIn({ userId }) {
   const route = useRoute()
@@ -49,7 +50,7 @@ function SignedIn({ userId }) {
     )
   }
 
-  const allowed = PAGES[route] && (route !== 'admin' || base.data.profile.role !== 'user')
+  const allowed = PAGES[route] && canOpen(route, base.data.profile.role)
   const current = allowed ? route : 'dashboard'
   const Page = PAGES[current]
   return (

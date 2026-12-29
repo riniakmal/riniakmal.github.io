@@ -24,6 +24,7 @@ const MESSAGES = [
   [/failed to fetch|network|load failed/i, 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'],
   [/jwt expired|invalid jwt|refresh token/i, 'Sesi login berakhir. Silakan masuk kembali.'],
   [/categories_kind_name_key/i, 'Kategori dengan nama itu sudah ada.'],
+  [/schema cache/i, 'Database belum diperbarui. Jalankan ulang supabase/schema.sql di Supabase.'],
   [/row-level security|permission denied/i, 'Anda tidak memiliki izin untuk melakukan ini.'],
 ]
 

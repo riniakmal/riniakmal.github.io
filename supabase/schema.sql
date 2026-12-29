@@ -110,6 +110,21 @@ create table if not exists public.note_items (
 );
 create index if not exists note_items_note_idx on public.note_items (note_id);
 
+-- Log aktivitas: diisi trigger di bawah, hanya bisa dibaca super admin, dan tidak bisa diubah lewat aplikasi.
+-- Nama pelaku disalin supaya tetap terbaca walau akunnya berganti nama atau dihapus.
+create table if not exists public.activity_logs (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  actor_id uuid references public.profiles (id) on delete set null,
+  actor_name text not null default '', -- kosong = bukan lewat aplikasi (mis. Supabase Dashboard)
+  area text not null check (area in ('transaksi', 'catatan', 'saldo_awal', 'pengguna')),
+  action text not null check (action in ('insert', 'update', 'delete')),
+  record_id text not null,
+  description text not null,
+  detail text not null default ''
+);
+create index if not exists activity_logs_created_idx on public.activity_logs (created_at desc, id desc);
+
 -- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
 create table if not exists public.tasks (
   id uuid primary key default gen_random_uuid(),
@@ -335,6 +350,204 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
 $$;
 
 -- ---------------------------------------------------------------------------
+-- LOG AKTIVITAS
+-- ---------------------------------------------------------------------------
+
+create or replace function public.log_rupiah(n bigint)
+returns text language sql immutable set search_path = '' as $$
+  select 'Rp ' || replace(to_char(n, 'FM999,999,999,999,999'), ',', '.')
+$$;
+
+-- "nama: lama → baru", atau null bila tidak berubah.
+create or replace function public.log_diff(p_name text, p_old text, p_new text)
+returns text language sql immutable set search_path = '' as $$
+  select case when p_old is distinct from p_new then p_name || ': ' || p_old || ' → ' || p_new end
+$$;
+
+-- p_merge: perubahan yang sama oleh orang yang sama dalam 10 menit terakhir digabung menjadi satu baris
+-- (tulisan catatan tersimpan otomatis tiap berhenti mengetik).
+create or replace function public.log_activity(p_area text, p_action text, p_record text, p_description text, p_detail text default '', p_merge boolean default false)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_actor uuid := auth.uid();
+begin
+  -- Fungsi "kelola-pengguna" memakai service_role dan hanya melayani super admin.
+  if v_actor is null and current_setting('role', true) = 'service_role' then
+    select id into v_actor from public.profiles where role = 'super_admin';
+  end if;
+  if p_merge then
+    update public.activity_logs set created_at = now()
+     where id = (select max(id) from public.activity_logs
+                 where area = p_area and record_id = p_record and actor_id = v_actor and description = p_description
+                   and created_at > now() - interval '10 minutes');
+    if found then return; end if;
+  end if;
+  insert into public.activity_logs (actor_id, actor_name, area, action, record_id, description, detail)
+  values (v_actor, coalesce((select full_name from public.profiles where id = v_actor), ''), p_area, p_action, p_record, p_description, coalesce(p_detail, ''));
+end
+$$;
+
+create or replace function public.log_transactions()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  r public.transactions := case when tg_op = 'DELETE' then old else new end;
+  v_kind text := case r.kind when 'in' then 'uang masuk' else 'uang keluar' end;
+  v_name text := '"' || coalesce(nullif(trim(r.note), ''), 'tanpa keterangan') || '"';
+  v_owner text;
+  v_detail text;
+begin
+  if r.user_id is distinct from auth.uid() then
+    select 'milik ' || full_name into v_owner from public.profiles where id = r.user_id;
+  end if;
+  if tg_op = 'UPDATE' then
+    v_detail := concat_ws('; ',
+      public.log_diff('jenis', case old.kind when 'in' then 'uang masuk' else 'uang keluar' end, v_kind),
+      public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount)),
+      public.log_diff('keterangan', '"' || old.note || '"', '"' || new.note || '"'),
+      public.log_diff('tanggal', to_char(old.tx_date, 'DD-MM-YYYY'), to_char(new.tx_date, 'DD-MM-YYYY')));
+    if v_detail = '' then return null; end if;
+    perform public.log_activity('transaksi', 'update', r.id::text, 'Mengubah transaksi ' || v_name, concat_ws('; ', v_detail, v_owner));
+  else
+    perform public.log_activity('transaksi', lower(tg_op), r.id::text,
+      case tg_op when 'INSERT' then 'Menambah ' else 'Menghapus ' end || v_kind || ' ' || v_name,
+      concat_ws('; ', public.log_rupiah(r.amount), 'tanggal ' || to_char(r.tx_date, 'DD-MM-YYYY'), v_owner));
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists transactions_log on public.transactions;
+create trigger transactions_log after insert or update or delete on public.transactions
+  for each row execute function public.log_transactions();
+
+create or replace function public.log_opening_balances()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_detail text;
+begin
+  if tg_op = 'UPDATE' then
+    v_detail := concat_ws('; ', public.log_diff('keterangan', '"' || old.name || '"', '"' || new.name || '"'),
+                                public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount)));
+    if v_detail <> '' then
+      perform public.log_activity('saldo_awal', 'update', new.id::text, 'Mengubah saldo awal "' || new.name || '"', v_detail);
+    end if;
+  elsif tg_op = 'INSERT' then
+    perform public.log_activity('saldo_awal', 'insert', new.id::text, 'Menambah saldo awal "' || new.name || '"', public.log_rupiah(new.amount));
+  else
+    perform public.log_activity('saldo_awal', 'delete', old.id::text, 'Menghapus saldo awal "' || old.name || '"', public.log_rupiah(old.amount));
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists opening_balances_log on public.opening_balances;
+create trigger opening_balances_log after insert or update or delete on public.opening_balances
+  for each row execute function public.log_opening_balances();
+
+create or replace function public.log_notes()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    perform public.log_activity('catatan', 'delete', old.id::text, 'Menghapus catatan "' || old.title || '"',
+      'isi: ' || left(case old.kind when 'text' then nullif(trim(old.body), '')
+                      else (select string_agg(text, ', ' order by id) from public.note_items where note_id = old.id) end, 500));
+    return old;
+  end if;
+  if tg_op = 'INSERT' then
+    perform public.log_activity('catatan', 'insert', new.id::text, 'Membuat catatan "' || new.title || '"');
+    return null;
+  end if;
+  if old.title <> new.title then
+    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah judul catatan "' || old.title || '" menjadi "' || new.title || '"');
+  end if;
+  if old.body <> new.body then
+    perform public.log_activity('catatan', 'update', new.id::text, 'Mengubah isi catatan "' || new.title || '"', '', true);
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists notes_log on public.notes;
+create trigger notes_log after insert or update on public.notes
+  for each row execute function public.log_notes();
+-- BEFORE: isi checklist masih ada, jadi bisa ikut dicatat.
+drop trigger if exists notes_log_delete on public.notes;
+create trigger notes_log_delete before delete on public.notes
+  for each row execute function public.log_notes();
+
+create or replace function public.log_note_items()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_note bigint := case when tg_op = 'DELETE' then old.note_id else new.note_id end;
+  v_title text;
+begin
+  select '"' || title || '"' into v_title from public.notes where id = v_note;
+  if not found then return null; end if; -- ikut terhapus bersama catatannya, sudah dicatat di sana
+  if tg_op = 'INSERT' then
+    perform public.log_activity('catatan', 'insert', v_note::text, 'Menambah "' || new.text || '" ke catatan ' || v_title);
+  elsif tg_op = 'DELETE' then
+    perform public.log_activity('catatan', 'delete', v_note::text, 'Menghapus "' || old.text || '" dari catatan ' || v_title);
+  else
+    if old.text <> new.text then
+      perform public.log_activity('catatan', 'update', v_note::text, 'Mengubah "' || old.text || '" menjadi "' || new.text || '" di catatan ' || v_title);
+    end if;
+    if old.is_done <> new.is_done then
+      perform public.log_activity('catatan', 'update', v_note::text,
+        case when new.is_done then 'Mencentang "' else 'Membatalkan centang "' end || new.text || '" di catatan ' || v_title);
+    end if;
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists note_items_log on public.note_items;
+create trigger note_items_log after insert or update or delete on public.note_items
+  for each row execute function public.log_note_items();
+
+create or replace function public.log_profiles()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  labels jsonb := '{"user": "Anggota", "admin": "Admin", "super_admin": "Super Admin"}';
+  v_detail text;
+begin
+  if tg_op = 'DELETE' then
+    perform public.log_activity('pengguna', 'delete', old.id::text, 'Menghapus pengguna "' || old.full_name || '"', old.email);
+  elsif current_setting('role', true) = 'service_role' then
+    -- Fungsi "kelola-pengguna" hanya mengubah profil saat mendaftarkan akun baru.
+    perform public.log_activity('pengguna', 'insert', new.id::text, 'Mendaftarkan pengguna "' || new.full_name || '"',
+      concat_ws('; ', new.email, 'peran ' || (labels ->> new.role)));
+  else
+    v_detail := concat_ws('; ',
+      public.log_diff('nama', '"' || old.full_name || '"', '"' || new.full_name || '"'),
+      public.log_diff('peran', labels ->> old.role, labels ->> new.role),
+      public.log_diff('status', case when old.is_active then 'aktif' else 'nonaktif' end, case when new.is_active then 'aktif' else 'nonaktif' end));
+    if v_detail <> '' then
+      perform public.log_activity('pengguna', 'update', new.id::text, 'Mengubah pengguna "' || new.full_name || '"', v_detail);
+    end if;
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists profiles_log on public.profiles;
+create trigger profiles_log after update or delete on public.profiles
+  for each row execute function public.log_profiles();
+
+-- Kata sandi diganti lewat layanan login Supabase, yang tidak memberi tahu siapa pelakunya.
+-- Kata sandinya sendiri tidak pernah dicatat, dan kegagalan mencatat tidak boleh menghalangi penggantian.
+create or replace function public.log_password()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.log_activity('pengguna', 'update', new.id::text,
+    'Kata sandi "' || coalesce((select full_name from public.profiles where id = new.id), new.email, '') || '" diganti',
+    'oleh pemilik akun atau super admin');
+  return null;
+exception when others then
+  raise warning 'log_password: %', sqlerrm;
+  return null;
+end
+$$;
+drop trigger if exists on_auth_password_changed on auth.users;
+create trigger on_auth_password_changed after update on auth.users
+  for each row when (old.encrypted_password is distinct from new.encrypted_password)
+  execute function public.log_password();
+
+-- ---------------------------------------------------------------------------
 -- ROW LEVEL SECURITY
 -- ---------------------------------------------------------------------------
 
@@ -347,6 +560,11 @@ alter table public.transfers enable row level security;
 alter table public.opening_balances enable row level security;
 alter table public.notes enable row level security;
 alter table public.note_items enable row level security;
+alter table public.activity_logs enable row level security;
+
+drop policy if exists activity_logs_select on public.activity_logs;
+create policy activity_logs_select on public.activity_logs for select to authenticated
+  using ((select public.is_super_admin()));
 
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select to authenticated
@@ -468,7 +686,8 @@ create policy tasks_delete on public.tasks for delete to authenticated
 -- ---------------------------------------------------------------------------
 
 revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances,
-  public.notes, public.note_items from anon, authenticated;
+  public.notes, public.note_items, public.activity_logs from anon, authenticated;
+grant select on public.activity_logs to authenticated; -- hanya baca; RLS membatasi ke super admin
 grant select, update (full_name) on public.profiles to authenticated;
 grant select, delete, insert (kind, name, is_active), update (name, is_active) on public.categories to authenticated;
 grant select, delete,

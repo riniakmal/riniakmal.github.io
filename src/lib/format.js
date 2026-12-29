@@ -11,6 +11,7 @@ export const isoDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth(
 
 const parse = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d || 1) }
 export const formatDate = (iso) => parse(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+export const formatDateTime = (iso) => new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 export const monthLabel = (iso, month = 'long') => parse(iso).toLocaleDateString('id-ID', month === 'short' ? { month } : { month, year: 'numeric' })
 
 export const monthStart = (iso = isoDate()) => `${iso.slice(0, 7)}-01`

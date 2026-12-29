@@ -6,12 +6,17 @@ Pencatatan uang masuk/keluar, dan catatan (checklist atau tulisan bebas) untuk k
 
 | Peran | Bisa apa |
 |---|---|
-| **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi |
+| **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi, melihat log aktivitas |
 | **Admin** | Mengelola saldo awal. Tidak bisa melihat catatan pribadi orang lain |
 | **Anggota** | Mencatat transaksi dan catatan |
 
 Semua transaksi dan catatan baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
 Transaksi hanya bisa diubah pemiliknya atau super admin; catatan boleh diisi, dicentang, dan diubah siapa saja, tetapi hanya dihapus pembuatnya atau super admin.
+
+## Aktivitas
+
+Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan, dan penghapusan di Transaksi, Catatan, Saldo awal, dan Pengguna.
+Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati, diubah, atau dihapus dari aplikasi. Login dan isi kata sandi tidak dicatat.
 
 ## Transaksi dan saldo
 
