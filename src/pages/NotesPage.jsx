@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlignLeft, Check, ListChecks, NotebookPen, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
-import { useQuery } from '../lib/hooks.js'
+import { useLiveTables, useQuery } from '../lib/hooks.js'
 import { Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 const PREVIEW = 4
@@ -80,7 +80,8 @@ function ListBody({ note, setNote, attempt }) {
     setText('')
     attempt(async () => {
       const item = await run(supabase.from('note_items').insert({ note_id: note.id, text: value }).select('id,text,is_done').single())
-      setItems((items) => [...items, item])
+      // Pembaruan langsung bisa lebih dulu memuat barang yang sama.
+      setItems((items) => (items.some((i) => i.id === item.id) ? items : [...items, item]))
     }, () => setText((now) => now || value))
   }
   const toggle = (item) => {
@@ -118,7 +119,7 @@ function ListBody({ note, setNote, attempt }) {
  * Menyimpan tulisan otomatis setelah berhenti mengetik. `flush` menyimpan sisanya sekarang juga;
  * penyimpanan berjalan berurutan supaya versi lama tidak menimpa yang baru.
  */
-function useAutosave(note, setNote) {
+function useAutosave(note, setNote, track) {
   const [draft, setDraft] = useState(null) // null = tidak ada yang belum tersimpan
   const pending = useRef(null)
   const timer = useRef(0)
@@ -129,8 +130,10 @@ function useAutosave(note, setNote) {
     const job = queue.current.then(async () => {
       const body = pending.current
       if (body === null) return
-      await run(supabase.from('notes').update({ body }).eq('id', note.id).select('id').single())
-      setNote((n) => ({ ...n, body }))
+      await track(async () => {
+        await run(supabase.from('notes').update({ body }).eq('id', note.id).select('id').single())
+        setNote((n) => ({ ...n, body }))
+      })
       if (pending.current === body) { pending.current = null; setDraft(null) }
     })
     queue.current = job.catch(() => {})
@@ -154,13 +157,13 @@ function useAutosave(note, setNote) {
 }
 
 /** Popup isi catatan. Bila gagal menyimpan checklist atau judul, data dimuat ulang. */
-function NoteModal({ note, canDelete, setNote, reload, onClose, onDelete }) {
+function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete }) {
   const [error, setError] = useState('')
-  const body = useAutosave(note, setNote)
+  const body = useAutosave(note, setNote, track)
 
   const attempt = async (action, undo) => {
     setError('')
-    try { await action() } catch (e) { setError(errMsg(e)); undo?.(); reload() }
+    try { await track(action) } catch (e) { setError(errMsg(e)); undo?.(); reload() }
   }
   const rename = (title) => {
     setNote((n) => ({ ...n, title }))
@@ -212,6 +215,19 @@ export default function NotesPage({ profile, notify }) {
     const notes = await run(supabase.from('notes').select('id,user_id,title,kind,body,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
     return notes.map((n) => ({ ...n, note_items: n.note_items.sort((a, b) => a.id - b.id) }))
   }, [])
+
+  // Pembaruan dari perangkat lain ditunda selama ada perubahan sendiri yang sedang disimpan,
+  // supaya centang yang baru ditekan tidak sempat berbalik.
+  const saving = useRef(0)
+  const missed = useRef(false)
+  useLiveTables(['notes', 'note_items'], () => { if (saving.current) missed.current = true; else query.refresh() })
+  const track = async (action) => {
+    saving.current++
+    try { return await action() } finally {
+      if (--saving.current === 0 && missed.current) { missed.current = false; query.refresh() }
+    }
+  }
+
   const note = query.data?.find((n) => n.id === openId)
 
   const setNote = (fn) => query.mutate((notes) => notes.map((n) => (n.id === openId ? fn(n) : n)))
@@ -237,7 +253,7 @@ export default function NotesPage({ profile, notify }) {
 
       {mode === 'new' && <NoteForm onClose={() => setMode(null)} onSaved={saved} />}
       {note && !mode && (
-        <NoteModal note={note} canDelete={note.user_id === profile.id || profile.role === 'super_admin'} setNote={setNote} reload={query.reload}
+        <NoteModal note={note} canDelete={note.user_id === profile.id || profile.role === 'super_admin'} setNote={setNote} track={track} reload={query.reload}
           onClose={() => setOpenId(null)} onDelete={() => setMode('delete')} />
       )}
       {note && mode === 'delete' && <FormModal title="Hapus catatan?" submitLabel="Hapus" danger onClose={() => setMode(null)} onSubmit={remove}><p className="text-sm"><b>{note.title}</b> beserta isinya akan dihapus permanen.</p></FormModal>}

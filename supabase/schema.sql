@@ -490,6 +490,26 @@ grant execute on function public.is_active_user(), public.is_admin(), public.is_
   public.super_set_user(uuid, text, text, boolean), public.wallet_balances(date), public.dashboard_summary(date, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- PEMBARUAN LANGSUNG (Supabase Realtime): perubahan catatan dikirim ke perangkat lain.
+-- Realtime tetap mematuhi RLS di atas.
+-- ---------------------------------------------------------------------------
+
+do $$
+declare
+  t text;
+begin
+  if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    create publication supabase_realtime;
+  end if;
+  foreach t in array array['notes', 'note_items'] loop
+    if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end
+$$;
+
+-- ---------------------------------------------------------------------------
 -- KATEGORI BAWAAN (hanya diisi bila tabel masih kosong)
 -- ---------------------------------------------------------------------------
 

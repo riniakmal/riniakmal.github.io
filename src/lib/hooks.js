@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { errMsg } from './supabase.js'
+import { errMsg, supabase } from './supabase.js'
 
 /**
  * Memuat data saat `deps` berubah. Data lama tetap tampil selama memuat ulang,
@@ -9,14 +9,14 @@ export function useQuery(fn, deps) {
   const [state, setState] = useState({ data: null, error: '', loading: true })
   const latest = useRef(0)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     const id = ++latest.current
-    setState((s) => ({ ...s, loading: true }))
+    if (!silent) setState((s) => ({ ...s, loading: true }))
     try {
       const data = await fn()
       if (id === latest.current) setState({ data, error: '', loading: false })
     } catch (e) {
-      if (id === latest.current) setState((s) => ({ ...s, error: errMsg(e), loading: false }))
+      if (id === latest.current && !silent) setState((s) => ({ ...s, error: errMsg(e), loading: false }))
     }
   }, deps)
   useEffect(() => { load(); return () => { latest.current++ } }, [load])
@@ -25,7 +25,35 @@ export function useQuery(fn, deps) {
     latest.current++
     setState((s) => ({ ...s, data: change(s.data), loading: false }))
   }
-  return { ...state, reload: load, mutate }
+  const reload = useCallback(() => load(), [load])
+  /** Memuat ulang diam-diam: tanpa tanda memuat, dan kegagalan tidak mengganggu layar. */
+  const refresh = useCallback(() => load(true), [load])
+  return { ...state, reload, refresh, mutate }
+}
+
+let channelNo = 0
+/**
+ * Memanggil `onChange` saat isi `tables` diubah dari perangkat mana pun, juga saat sambungan
+ * pulih atau aplikasi dibuka lagi (perubahan selama HP tidur tidak dikirim ulang server).
+ */
+export function useLiveTables(tables, onChange) {
+  const callback = useRef(onChange)
+  useEffect(() => { callback.current = onChange })
+  const key = tables.join(',')
+  useEffect(() => {
+    let timer
+    const ping = () => { clearTimeout(timer); timer = setTimeout(() => callback.current(), 250) }
+    const onVisible = () => { if (document.visibilityState === 'visible') ping() }
+    const channel = supabase.channel(`live-${++channelNo}`)
+    for (const table of key.split(',')) channel.on('postgres_changes', { event: '*', schema: 'public', table }, ping)
+    channel.subscribe((status) => { if (status === 'SUBSCRIBED') ping() })
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+      supabase.removeChannel(channel)
+    }
+  }, [key])
 }
 
 /** Alamat halaman berbasis hash, mis. #/transaksi. */
