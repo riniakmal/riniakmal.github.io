@@ -3,8 +3,8 @@ import { FileSpreadsheet, Plus, Receipt, Search } from 'lucide-react'
 import { errMsg, fetchAll, run, supabase } from '../lib/supabase.js'
 import { useMedia, useQuery } from '../lib/hooks.js'
 import { applyScope } from '../lib/scope.js'
-import { formatDate, isoDate, monthEnd, monthStart, rupiah } from '../lib/format.js'
-import { ClearableInput, Empty, Field, FormModal, PageHeader, Pager, QueryView, Spinner, btn, card, inputCls } from '../components/ui.jsx'
+import { addMonths, formatDate, monthEnd, monthStart, rupiah } from '../lib/format.js'
+import { ClearableInput, Empty, Field, FormModal, PageHeader, Pager, QueryView, Segmented, Spinner, btn, card, inputCls } from '../components/ui.jsx'
 import { exportTransactions } from '../lib/exportExcel.js'
 import { DEFAULT_SORT, SortSelect, TX_SELECT, TransactionForm, TransactionList, TransactionTable, applySort } from '../components/Transactions.jsx'
 
@@ -12,6 +12,13 @@ const SIZES = [10, 25, 50, 100]
 const SIZE_KEY = 'catatan-keuangan.baris'
 const savedSize = () => {
   try { const n = Number(localStorage.getItem(SIZE_KEY)); return SIZES.includes(n) ? n : SIZES[0] } catch { return SIZES[0] }
+}
+
+/** Rentang tanggal tombol cepat; dihitung saat dipakai supaya tetap benar bila aplikasi terbuka melewati pergantian bulan. */
+const ranges = () => {
+  const now = monthStart()
+  const prev = addMonths(now, -1)
+  return { now: { from: now, to: monthEnd(now) }, prev: { from: prev, to: monthEnd(prev) }, all: { from: '', to: '' } }
 }
 
 const sumByKind = (rows) => rows.reduce((sum, r) => ({ ...sum, [r.kind]: sum[r.kind] + r.amount }), { in: 0, out: 0 })
@@ -24,8 +31,7 @@ const Total = ({ label, value, dot }) => (
 )
 
 export default function TransactionsPage({ profile, categories, wallets, notify }) {
-  const initial = { from: monthStart(), to: monthEnd(isoDate()), kind: '' }
-  const [f, setF] = useState(initial)
+  const [f, setF] = useState(() => ({ ...ranges().now, kind: '' }))
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const [page, setPage] = useState(0)
@@ -76,6 +82,8 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
     if (listRef.current?.getBoundingClientRect().top < 0) listRef.current.scrollIntoView()
   }
 
+  const quick = Object.entries(ranges()).find(([, r]) => r.from === f.from && r.to === f.to)?.[0] // kosong = tanggal pilihan sendiri
+
   const exportExcel = async () => {
     setExporting(true)
     try {
@@ -105,6 +113,7 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
       </PageHeader>
 
       <div className={`${card} mb-4 grid grid-cols-2 gap-3 p-4 md:grid-cols-4`}>
+        <div className="col-span-full sm:max-w-md"><Segmented label="Rentang tanggal" value={quick} onChange={(k) => set(ranges()[k])} options={[['now', 'Bulan ini'], ['prev', 'Bulan lalu'], ['all', 'Semua']]} /></div>
         <Field label="Dari"><input type="date" value={f.from} max={f.to || undefined} onChange={(e) => set({ from: e.target.value })} className={inputCls} /></Field>
         <Field label="Sampai"><input type="date" value={f.to} min={f.from || undefined} onChange={(e) => set({ to: e.target.value })} className={inputCls} /></Field>
         <Field label="Jenis">
