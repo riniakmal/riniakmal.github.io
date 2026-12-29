@@ -25,7 +25,7 @@ function NoteForm({ onClose, onSaved }) {
   )
 }
 
-/** Kolom ubah di tempat: tombol centang, Enter, atau klik di luar menyimpan; Esc membatalkan. Teks kosong diabaikan. */
+/** Kolom ubah di tempat: tombol centang, Enter, atau klik di luar menyimpan; Batal atau Esc membatalkan. Teks kosong diabaikan. */
 function InlineEdit({ label, saveLabel, value, maxLength, onSave, onDone, className = '' }) {
   const [draft, setDraft] = useState(value)
   const finished = useRef(false) // blur bisa menyusul setelah Enter atau Esc
@@ -43,6 +43,7 @@ function InlineEdit({ label, saveLabel, value, maxLength, onSave, onDone, classN
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true) } }} className={`${inputCls} min-w-0 flex-1 !py-1.5 ${className}`} />
       <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => finish(true)} aria-label={saveLabel} title={saveLabel}
         className={`${btn.primary} h-9 w-9 shrink-0 !p-0`}><Check size={18} strokeWidth={3} /></button>
+      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => finish(false)} className={`${btn.secondary} h-9 shrink-0 !px-3 !py-0`}>Batal</button>
     </div>
   )
 }
