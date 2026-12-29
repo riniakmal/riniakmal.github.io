@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { errMsg, supabase } from './supabase.js'
 
 /**
@@ -29,6 +29,15 @@ export function useQuery(fn, deps) {
   /** Memuat ulang diam-diam: tanpa tanda memuat, dan kegagalan tidak mengganggu layar. */
   const refresh = useCallback(() => load(true), [load])
   return { ...state, reload, refresh, mutate }
+}
+
+/** Apakah layar memenuhi media query, mis. '(min-width: 768px)'. */
+export function useMedia(media) {
+  return useSyncExternalStore((onChange) => {
+    const list = window.matchMedia(media)
+    list.addEventListener('change', onChange)
+    return () => list.removeEventListener('change', onChange)
+  }, () => window.matchMedia(media).matches)
 }
 
 let channelNo = 0

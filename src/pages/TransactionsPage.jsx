@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Plus, Receipt, Search } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FileSpreadsheet, Plus, Receipt, Search } from 'lucide-react'
 import { errMsg, fetchAll, run, supabase } from '../lib/supabase.js'
-import { useQuery } from '../lib/hooks.js'
+import { useMedia, useQuery } from '../lib/hooks.js'
 import { applyScope } from '../lib/scope.js'
 import { formatDate, isoDate, monthEnd, monthStart, rupiah } from '../lib/format.js'
-import { Empty, Field, FormModal, PageHeader, QueryView, Spinner, btn, card, inputCls } from '../components/ui.jsx'
+import { ClearableInput, Empty, Field, FormModal, PageHeader, Pager, QueryView, Spinner, btn, card, inputCls } from '../components/ui.jsx'
 import { exportTransactions } from '../lib/exportExcel.js'
-import { TX_SELECT, TransactionForm, TransactionList } from '../components/Transactions.jsx'
+import { DEFAULT_SORT, SortSelect, TX_SELECT, TransactionForm, TransactionList, TransactionTable, applySort } from '../components/Transactions.jsx'
 
-const PAGE_SIZE = 20
+const SIZES = [10, 25, 50, 100]
+const SIZE_KEY = 'catatan-keuangan.baris'
+const savedSize = () => {
+  try { const n = Number(localStorage.getItem(SIZE_KEY)); return SIZES.includes(n) ? n : SIZES[0] } catch { return SIZES[0] }
+}
 
 const sumByKind = (rows) => rows.reduce((sum, r) => ({ ...sum, [r.kind]: sum[r.kind] + r.amount }), { in: 0, out: 0 })
 
@@ -25,6 +29,10 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
   const [search, setSearch] = useState('')
   const [term, setTerm] = useState('')
   const [page, setPage] = useState(0)
+  const [size, setSize] = useState(savedSize)
+  const [sort, setSort] = useState(DEFAULT_SORT)
+  const wide = useMedia('(min-width: 768px)')
+  const listRef = useRef(null)
   const [form, setForm] = useState(null) // { tx } saat formulir terbuka
   const [deleting, setDeleting] = useState(null)
   const [exporting, setExporting] = useState(false)
@@ -44,13 +52,29 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
   }
 
   const query = useQuery(async () => {
-    const [list, amounts] = await Promise.all([
-      run(filtered(TX_SELECT, { count: 'exact' }).order('tx_date', { ascending: false }).order('created_at', { ascending: false }).order('id')
-        .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)),
-      fetchAll(() => filtered('id,kind,amount').order('id')),
-    ])
+    const load = (n) => run(applySort(filtered(TX_SELECT, { count: 'exact' }), sort).range(n * size, n * size + size - 1))
+    const loadPage = async () => {
+      // Halaman ini bisa sudah tidak ada bila datanya dihapus dari perangkat lain (PGRST103): kembali ke halaman pertama.
+      const list = await load(page).catch((e) => { if (e.code !== 'PGRST103') throw e })
+      if (page === 0 || list?.rows.length) return list
+      setPage(0)
+      return load(0)
+    }
+    const [list, amounts] = await Promise.all([loadPage(), fetchAll(() => filtered('id,kind,amount').order('id'))])
     return { ...list, totals: sumByKind(amounts) }
-  }, [f, term, page, profile.id])
+  }, [f, term, page, size, sort, profile.id])
+
+  const changeSort = (next) => { setSort(next); setPage(0) }
+  const changeSize = (n) => {
+    setSize(n)
+    setPage(0)
+    try { localStorage.setItem(SIZE_KEY, n) } catch { /* penyimpanan browser dimatikan */ }
+  }
+  /** Pindah halaman; bila awal daftar sudah tergulir ke atas layar, kembali ke sana. */
+  const changePage = (n) => {
+    setPage(n)
+    if (listRef.current?.getBoundingClientRect().top < 0) listRef.current.scrollIntoView()
+  }
 
   const exportExcel = async () => {
     setExporting(true)
@@ -87,13 +111,13 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
           <select value={f.kind} onChange={(e) => set({ kind: e.target.value })} className={inputCls}><option value="">Semua jenis</option><option value="in">Uang masuk</option><option value="out">Uang keluar</option></select>
         </Field>
         <Field label="Cari keterangan">
-          <span className="relative block"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Mis. belanja" className={`${inputCls} pl-9`} /></span>
+          <span className="relative block"><Search size={16} className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-slate-400" /><ClearableInput aria-label="Cari keterangan" enterKeyHint="search" value={search} onChange={setSearch} clearLabel="Kosongkan pencarian" placeholder="Mis. belanja" className="!pl-9" /></span>
         </Field>
       </div>
 
       <QueryView query={query}>
         {({ rows, count, totals }) => {
-          const pages = Math.max(1, Math.ceil(count / PAGE_SIZE))
+          const list = { rows, canEdit: (t) => isSuper || t.user_id === profile.id, onEdit: (tx) => setForm({ tx }), onDelete: setDeleting }
           return (
             <>
               <div className={`${card} mb-4 grid grid-cols-3 gap-3 p-4`}>
@@ -101,17 +125,15 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
                 <Total label="Uang keluar" value={totals.out} dot="bg-[#e8604c]" />
                 <Total label="Selisih" value={totals.in - totals.out} />
               </div>
-              <div className={card}>
-                <p className="border-b border-sky-100 px-4 py-3 text-sm text-slate-500">{count} transaksi</p>
-                {rows.length ? <TransactionList rows={rows} canEdit={(t) => isSuper || t.user_id === profile.id} onEdit={(tx) => setForm({ tx })} onDelete={setDeleting} /> : <Empty icon={Receipt}>Tidak ada transaksi yang cocok.</Empty>}
-              </div>
-              {pages > 1 && (
-                <div className="mt-4 flex items-center justify-between text-sm">
-                  <button className={btn.secondary} disabled={page === 0 || query.loading} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /> Sebelumnya</button>
-                  <span className="text-slate-500">{page + 1} / {pages}</span>
-                  <button className={btn.secondary} disabled={page + 1 >= pages || query.loading} onClick={() => setPage(page + 1)}>Berikutnya <ChevronRight size={16} /></button>
+              <div ref={listRef} className={`${card} scroll-mt-20 lg:scroll-mt-4`}>
+                <div className="flex min-h-12 items-center justify-between gap-3 border-b border-sky-100 px-4 py-2 text-sm text-slate-500">
+                  <p>{count} transaksi</p>
+                  {!wide && rows.length > 1 && <SortSelect sort={sort} onSort={changeSort} />}
                 </div>
-              )}
+                {rows.length === 0 ? <Empty icon={Receipt}>Tidak ada transaksi yang cocok.</Empty>
+                  : wide ? <TransactionTable {...list} sort={sort} onSort={changeSort} /> : <TransactionList {...list} />}
+                <Pager page={page} size={size} sizes={SIZES} count={count} busy={query.loading} onPage={changePage} onSize={changeSize} />
+              </div>
             </>
           )
         }}

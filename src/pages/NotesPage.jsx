@@ -2,23 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AlignLeft, Check, ListChecks, NotebookPen, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { useLiveTables, useQuery } from '../lib/hooks.js'
-import { Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
+import { ClearableInput, Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 const PREVIEW = 4
-
-/** Kolom teks dengan X merah untuk mengosongkan sekaligus. */
-function ClearableInput({ value, onChange, clearLabel, className = '', ...props }) {
-  const ref = useRef(null)
-  return (
-    <div className="relative min-w-0 flex-1">
-      <input ref={ref} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} ${value ? '!pr-11' : ''} ${className}`} {...props} />
-      {value && (
-        <button type="button" onClick={() => { onChange(''); ref.current.focus() }} aria-label={clearLabel} title={clearLabel}
-          className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><X size={18} strokeWidth={2.5} /></button>
-      )}
-    </div>
-  )
-}
 
 function NoteForm({ onClose, onSaved }) {
   const [title, setTitle] = useState('')

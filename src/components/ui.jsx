@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleCheck, Eye, EyeOff, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Eye, EyeOff, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
 import { errMsg } from '../lib/supabase.js'
 import { digits } from '../lib/format.js'
 
@@ -92,6 +92,46 @@ export function QueryView({ query, children }) {
   }
   if (!query.data) return <div className="flex justify-center py-16 text-sky-600"><Spinner size={28} /></div>
   return <div className={`transition-opacity ${query.loading ? 'opacity-60' : ''}`}>{children(query.data)}</div>
+}
+
+/** Kolom teks dengan X merah untuk mengosongkan sekaligus. */
+export function ClearableInput({ value, onChange, clearLabel, className = '', ...props }) {
+  const ref = useRef(null)
+  return (
+    <div className="relative min-w-0 flex-1">
+      <input ref={ref} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} ${value ? '!pr-11' : ''} ${className}`} {...props} />
+      {value && (
+        <button type="button" onClick={() => { onChange(''); ref.current.focus() }} aria-label={clearLabel} title={clearLabel}
+          className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><X size={18} strokeWidth={2.5} /></button>
+      )}
+    </div>
+  )
+}
+
+/** Navigasi halaman. `onSize` diisi bila jumlah baris bisa dipilih. Disembunyikan bila semua muat di satu halaman terkecil. */
+export function Pager({ page, size, sizes, count, busy, onPage, onSize }) {
+  const last = Math.max(0, Math.ceil(count / size) - 1)
+  if (count <= (sizes?.[0] ?? size)) return null
+  const nav = (label, Icon, to, disabled) => <button className={iconBtn} disabled={disabled || busy} onClick={() => onPage(to)} aria-label={label} title={label}><Icon size={19} /></button>
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-sky-100 px-4 py-2.5 text-sm text-slate-600">
+      <div className="flex items-center gap-3">
+        {onSize && (
+          <label className="flex items-center gap-2">Baris
+            <select value={size} onChange={(e) => onSize(Number(e.target.value))} className="rounded-lg border border-sky-200 bg-white px-2 py-1.5 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-300/50">{sizes.map((n) => <option key={n}>{n}</option>)}</select>
+          </label>
+        )}
+        <span className="tabular-nums">{page * size + 1}–{Math.min(count, (page + 1) * size)} dari {count}</span>
+      </div>
+      <div className="-mx-2 flex items-center">
+        {nav('Halaman pertama', ChevronsLeft, 0, page === 0)}
+        {nav('Sebelumnya', ChevronLeft, page - 1, page === 0)}
+        <span className="px-1 tabular-nums">{page + 1} / {last + 1}</span>
+        {nav('Berikutnya', ChevronRight, page + 1, page >= last)}
+        {nav('Halaman terakhir', ChevronsRight, last, page >= last)}
+      </div>
+    </div>
+  )
 }
 
 export function Empty({ icon: Icon, children }) {

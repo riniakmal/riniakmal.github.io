@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, History, Pencil, Plus, Trash2 } from 'lucide-react'
+import { History, Pencil, Plus, Trash2 } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { formatDateTime } from '../lib/format.js'
-import { Empty, Field, PageHeader, QueryView, btn, card, inputCls } from '../components/ui.jsx'
+import { Empty, Field, PageHeader, Pager, QueryView, card, inputCls } from '../components/ui.jsx'
 
 const PAGE_SIZE = 25
 const AREAS = { transaksi: 'Transaksi', catatan: 'Catatan', saldo_awal: 'Saldo awal', pengguna: 'Pengguna' }
@@ -57,24 +57,13 @@ export default function ActivityPage({ members }) {
         </Field>
       </div>
       <QueryView query={query}>
-        {({ rows, count }) => {
-          const pages = Math.max(1, Math.ceil(count / PAGE_SIZE))
-          return (
-            <>
-              <div className={card}>
-                <p className="border-b border-sky-100 px-4 py-3 text-sm text-slate-500">{count} aktivitas</p>
-                {rows.length ? <ul className="divide-y divide-sky-50">{rows.map((log) => <Row key={log.id} log={log} />)}</ul> : <Empty icon={History}>Belum ada aktivitas yang cocok.</Empty>}
-              </div>
-              {pages > 1 && (
-                <div className="mt-4 flex items-center justify-between text-sm">
-                  <button className={btn.secondary} disabled={page === 0 || query.loading} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /> Sebelumnya</button>
-                  <span className="text-slate-500">{page + 1} / {pages}</span>
-                  <button className={btn.secondary} disabled={page + 1 >= pages || query.loading} onClick={() => setPage(page + 1)}>Berikutnya <ChevronRight size={16} /></button>
-                </div>
-              )}
-            </>
-          )
-        }}
+        {({ rows, count }) => (
+          <div className={card}>
+            <p className="border-b border-sky-100 px-4 py-3 text-sm text-slate-500">{count} aktivitas</p>
+            {rows.length ? <ul className="divide-y divide-sky-50">{rows.map((log) => <Row key={log.id} log={log} />)}</ul> : <Empty icon={History}>Belum ada aktivitas yang cocok.</Empty>}
+            <Pager page={page} size={PAGE_SIZE} count={count} busy={query.loading} onPage={(n) => { setPage(n); window.scrollTo(0, 0) }} />
+          </div>
+        )}
       </QueryView>
     </>
   )
