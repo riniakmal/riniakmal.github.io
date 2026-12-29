@@ -5,7 +5,7 @@
 --
 -- Peran:
 --   super_admin : hanya 1 akun. Mendaftarkan & mengelola pengguna, melihat semua catatan.
---   admin       : mengelola saldo awal. TIDAK bisa melihat catatan pribadi orang lain.
+--   admin       : mengelola saldo awal dan tabungan. TIDAK bisa melihat catatan pribadi orang lain.
 --   user        : anggota keluarga biasa.
 -- Akun pertama yang dibuat otomatis menjadi super_admin.
 -- =============================================================================
@@ -93,6 +93,36 @@ create table if not exists public.opening_balances (
   created_at timestamptz not null default now()
 );
 
+-- Tepat dua baris: uang tersedia ('cash') dan tabungan ('savings'). Isian versi lama dijumlahkan ke uang tersedia.
+drop trigger if exists opening_balances_log on public.opening_balances; -- dipasang lagi di bagian log
+drop trigger if exists opening_balances_check_savings on public.opening_balances;
+alter table public.opening_balances add column if not exists kind text check (kind in ('cash', 'savings'));
+alter table public.opening_balances drop constraint if exists opening_balances_amount_check;
+alter table public.opening_balances add constraint opening_balances_amount_check check (amount between 0 and 999999999999);
+do $$
+begin
+  if not exists (select 1 from public.opening_balances where kind is not null) then
+    insert into public.opening_balances (name, kind, amount)
+    values ('Uang tersedia', 'cash', (select coalesce(sum(amount), 0) from public.opening_balances)), ('Tabungan', 'savings', 0);
+    delete from public.opening_balances where kind is null;
+  end if;
+end
+$$;
+alter table public.opening_balances alter column kind set not null;
+create unique index if not exists opening_balances_kind_idx on public.opening_balances (kind);
+
+-- Setor ('in') dan ambil ('out') tabungan: memindahkan uang, bukan pemasukan maupun pengeluaran.
+create table if not exists public.savings_moves (
+  id bigint generated always as identity primary key,
+  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  kind text not null check (kind in ('in', 'out')),
+  amount bigint not null check (amount between 1 and 999999999999),
+  note text not null default '' check (length(note) <= 200),
+  tx_date date not null default current_date,
+  created_at timestamptz not null default now()
+);
+create index if not exists savings_moves_date_idx on public.savings_moves (tx_date desc, created_at desc);
+
 -- Catatan: kind 'list' = checklist (isinya di note_items), 'text' = tulisan bebas (isinya di body). Dipakai bersama semua anggota.
 create table if not exists public.notes (
   id bigint generated always as identity primary key,
@@ -131,7 +161,7 @@ create table if not exists public.activity_logs (
 alter table public.activity_logs add column if not exists old_text text;
 alter table public.activity_logs add column if not exists new_text text;
 alter table public.activity_logs drop constraint if exists activity_logs_area_check;
-alter table public.activity_logs add constraint activity_logs_area_check check (area in ('transaksi', 'catatan', 'saldo_awal', 'pengguna', 'aktivitas'));
+alter table public.activity_logs add constraint activity_logs_area_check check (area in ('transaksi', 'catatan', 'saldo_awal', 'tabungan', 'pengguna', 'aktivitas'));
 create index if not exists activity_logs_created_idx on public.activity_logs (created_at desc, id desc);
 
 -- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
@@ -217,11 +247,10 @@ returns void language sql security definer set search_path = '' as $$
 $$;
 select public.ensure_first_wallet();
 
--- Saldo awal dompet bersama (tahap 2) dipindah ke tabel opening_balances; total saldo tidak berubah.
-with moved as (
-  insert into public.opening_balances (name, amount)
-  select name, opening_balance from public.wallets where is_shared and opening_balance > 0 order by id
-)
+-- Saldo awal dompet bersama (tahap 2) dipindah ke uang tersedia di opening_balances; total saldo tidak berubah.
+update public.opening_balances
+   set amount = amount + (select coalesce(sum(opening_balance), 0) from public.wallets where is_shared)
+ where kind = 'cash' and exists (select 1 from public.wallets where is_shared and opening_balance > 0);
 update public.wallets set opening_balance = 0 where is_shared and opening_balance > 0;
 
 -- Aturan dompet pada transaksi:
@@ -294,12 +323,45 @@ returns table (id bigint, balance bigint) language sql stable security invoker s
   from public.wallets w left join sums s on s.wallet_id = w.id
 $$;
 
+-- Tabungan tidak boleh minus, dan setoran tidak boleh melebihi uang tersedia (angka yang sama dengan Dashboard bulan ini).
+-- Dikunci per transaksi database supaya dua perangkat yang menyimpan bersamaan tidak sama-sama lolos.
+create or replace function public.check_savings()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_today date := (now() at time zone 'Asia/Jakarta')::date;
+  v_savings bigint;
+  v_total bigint;
+begin
+  perform pg_advisory_xact_lock(hashtext('tabungan'));
+  select (select amount from public.opening_balances where kind = 'savings')
+       + (select coalesce(sum(case when kind = 'in' then amount else -amount end), 0) from public.savings_moves) into v_savings;
+  if v_savings < 0 then raise exception 'Tabungan tidak cukup.'; end if;
+  if tg_table_name = 'savings_moves' and tg_op = 'INSERT' then
+    if new.tx_date > v_today + 1 then raise exception 'Tanggal tidak boleh di masa depan.'; end if;
+    if new.kind = 'in' then
+      select (select sum(amount) from public.opening_balances) + coalesce(sum(b.balance), 0) into v_total
+      from public.wallet_balances((date_trunc('month', v_today::timestamp) + interval '1 month')::date) b
+      join public.wallets w on w.id = b.id
+      where w.is_shared or w.user_id = auth.uid();
+      if v_total < v_savings then raise exception 'Uang tersedia tidak cukup.'; end if;
+    end if;
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists savings_moves_check on public.savings_moves;
+create trigger savings_moves_check after insert or delete on public.savings_moves
+  for each row execute function public.check_savings();
+create trigger opening_balances_check_savings after update on public.opening_balances
+  for each row execute function public.check_savings();
+
 -- Ringkasan dashboard. SECURITY INVOKER: hanya menghitung baris yang boleh dilihat pemanggil.
 --   p_scope 'all'     : bersama + pribadi sendiri
 --           'shared'  : bersama saja
 --           'private' : pribadi sendiri saja
 -- Saldo dihitung dari saldo awal + dompet, sedangkan masuk/keluar dari transaksi. Belanja bersama yang dibayar
 -- dari dompet pribadi anggota lain terhitung sebagai pengeluaran, tetapi tidak mengurangi saldo Anda.
+-- balance = seluruh uang; savings = bagiannya yang ditabung; selisihnya adalah uang tersedia.
 drop function if exists public.dashboard_summary(date, text, uuid); -- versi tahap 1
 create or replace function public.dashboard_summary(p_month date, p_scope text default 'all')
 returns jsonb language sql stable security invoker set search_path = '' as $$
@@ -331,6 +393,9 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object(
     'balance', (select coalesce(sum(balance), 0) from purses)
              + case when p_scope = 'private' then 0 else (select coalesce(sum(amount), 0) from public.opening_balances) end,
+    'savings', case when p_scope = 'private' then 0 else
+        (select coalesce(sum(amount), 0) from public.opening_balances where kind = 'savings')
+      + (select coalesce(sum(case when m.kind = 'in' then m.amount else -m.amount end), 0) from public.savings_moves m, bounds b where m.tx_date < b.m1) end,
     'wallets', (
       select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'is_shared', is_shared, 'balance', balance)
                                 order by is_shared desc, id), '[]'::jsonb)
@@ -434,23 +499,32 @@ returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   v_detail text;
 begin
-  if tg_op = 'UPDATE' then
-    v_detail := concat_ws('; ', public.log_diff('keterangan', '"' || old.name || '"', '"' || new.name || '"'),
-                                public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount)));
-    if v_detail <> '' then
-      perform public.log_activity('saldo_awal', 'update', new.id::text, 'Mengubah saldo awal "' || new.name || '"', v_detail);
-    end if;
-  elsif tg_op = 'INSERT' then
-    perform public.log_activity('saldo_awal', 'insert', new.id::text, 'Menambah saldo awal "' || new.name || '"', public.log_rupiah(new.amount));
-  else
-    perform public.log_activity('saldo_awal', 'delete', old.id::text, 'Menghapus saldo awal "' || old.name || '"', public.log_rupiah(old.amount));
+  v_detail := public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount));
+  if v_detail is not null then
+    perform public.log_activity('saldo_awal', 'update', new.id::text, 'Mengubah saldo awal "' || new.name || '"', v_detail);
   end if;
   return null;
 end
 $$;
 drop trigger if exists opening_balances_log on public.opening_balances;
-create trigger opening_balances_log after insert or update or delete on public.opening_balances
+create trigger opening_balances_log after update on public.opening_balances
   for each row execute function public.log_opening_balances();
+
+create or replace function public.log_savings_moves()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  r public.savings_moves := case when tg_op = 'DELETE' then old else new end;
+begin
+  perform public.log_activity('tabungan', lower(tg_op), r.id::text,
+    case when tg_op = 'DELETE' then 'Menghapus riwayat ' else '' end
+      || case when r.kind = 'in' then 'Setor tabungan' else 'Ambil tabungan' end || coalesce(' "' || nullif(trim(r.note), '') || '"', ''),
+    public.log_rupiah(r.amount) || '; tanggal ' || to_char(r.tx_date, 'DD-MM-YYYY'));
+  return null;
+end
+$$;
+drop trigger if exists savings_moves_log on public.savings_moves;
+create trigger savings_moves_log after insert or delete on public.savings_moves
+  for each row execute function public.log_savings_moves();
 
 create or replace function public.log_notes()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -597,6 +671,7 @@ alter table public.tasks enable row level security;
 alter table public.wallets enable row level security;
 alter table public.transfers enable row level security;
 alter table public.opening_balances enable row level security;
+alter table public.savings_moves enable row level security;
 alter table public.notes enable row level security;
 alter table public.note_items enable row level security;
 alter table public.activity_logs enable row level security;
@@ -636,14 +711,21 @@ create policy categories_delete on public.categories for delete to authenticated
 drop policy if exists opening_balances_select on public.opening_balances;
 create policy opening_balances_select on public.opening_balances for select to authenticated
   using ((select public.is_active_user()));
-drop policy if exists opening_balances_insert on public.opening_balances;
-create policy opening_balances_insert on public.opening_balances for insert to authenticated
-  with check ((select public.is_admin()));
+drop policy if exists opening_balances_insert on public.opening_balances; -- versi lama
+drop policy if exists opening_balances_delete on public.opening_balances; -- versi lama
 drop policy if exists opening_balances_update on public.opening_balances;
 create policy opening_balances_update on public.opening_balances for update to authenticated
   using ((select public.is_admin())) with check ((select public.is_admin()));
-drop policy if exists opening_balances_delete on public.opening_balances;
-create policy opening_balances_delete on public.opening_balances for delete to authenticated
+
+-- Tabungan: terlihat semua anggota; setor, ambil, dan hapus oleh admin & super admin.
+drop policy if exists savings_moves_select on public.savings_moves;
+create policy savings_moves_select on public.savings_moves for select to authenticated
+  using ((select public.is_active_user()));
+drop policy if exists savings_moves_insert on public.savings_moves;
+create policy savings_moves_insert on public.savings_moves for insert to authenticated
+  with check ((select public.is_admin()) and user_id = (select auth.uid()));
+drop policy if exists savings_moves_delete on public.savings_moves;
+create policy savings_moves_delete on public.savings_moves for delete to authenticated
   using ((select public.is_admin()));
 
 -- Catatan: semua anggota boleh melihat, menambah, mengubah, dan mencentang;
@@ -728,7 +810,7 @@ create policy tasks_delete on public.tasks for delete to authenticated
 -- HAK AKSES (eksplisit; user_id, peran, dan status tidak bisa diubah langsung)
 -- ---------------------------------------------------------------------------
 
-revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances,
+revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances, public.savings_moves,
   public.notes, public.note_items, public.activity_logs from anon, authenticated;
 grant select, delete on public.activity_logs to authenticated; -- RLS membatasi ke super admin
 grant select, update (full_name) on public.profiles to authenticated;
@@ -742,7 +824,8 @@ grant select, delete,
 grant select, delete, insert (name, kind, opening_balance, is_shared, is_active),
       update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
 grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
-grant select, delete, insert (name, amount), update (name, amount) on public.opening_balances to authenticated;
+grant select, update (amount) on public.opening_balances to authenticated;
+grant select, delete, insert (kind, amount, note, tx_date) on public.savings_moves to authenticated;
 grant select, delete, insert (title, kind, color), update (title, body, color, is_pinned) on public.notes to authenticated;
 grant select, delete, insert (note_id, text), update (text, is_done) on public.note_items to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"

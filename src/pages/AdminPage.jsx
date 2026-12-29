@@ -1,14 +1,14 @@
 import { useState } from 'react'
-import { KeyRound, Pencil, Coins, Plus, Trash2, UserPlus } from 'lucide-react'
+import { KeyRound, Pencil, UserPlus } from 'lucide-react'
 import { manageUser, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { rupiah } from '../lib/format.js'
 import { ROLE_LABEL } from '../components/Layout.jsx'
-import { ActiveField, AmountInput, Empty, Field, FormModal, PageHeader, PasswordInput, QueryView, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
+import { ActiveField, AmountInput, Field, FormModal, PageHeader, PasswordInput, QueryView, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 function RoleField({ value, onChange }) {
   return (
-    <Field label="Peran" hint="Admin bisa mengelola saldo awal, tetapi tidak bisa melihat catatan pribadi orang lain.">
+    <Field label="Peran" hint="Admin bisa mengelola saldo awal dan tabungan, tetapi tidak bisa melihat catatan pribadi orang lain.">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}><option value="user">Anggota</option><option value="admin">Admin</option></select>
     </Field>
   )
@@ -82,65 +82,49 @@ function UsersCard({ members, profile, onSaved }) {
 }
 
 function OpeningForm({ item, onClose, onSaved }) {
-  const [name, setName] = useState(item?.name ?? '')
-  const [amount, setAmount] = useState(item?.amount ?? 0)
+  const [amount, setAmount] = useState(item.amount)
   const save = async () => {
-    const row = { name: name.trim(), amount }
-    if (!row.name) throw new Error('Keterangan wajib diisi.')
-    if (!row.amount) throw new Error('Jumlah harus lebih dari 0.')
-    if (item) await run(supabase.from('opening_balances').update(row).eq('id', item.id).select('id').single())
-    else await run(supabase.from('opening_balances').insert(row))
-    onSaved(item ? 'Saldo awal diperbarui.' : 'Saldo awal ditambahkan.')
+    await run(supabase.from('opening_balances').update({ amount }).eq('id', item.id).select('id').single())
+    onSaved('Saldo awal diperbarui.')
   }
   return (
-    <FormModal title={item ? 'Ubah saldo awal' : 'Tambah saldo awal'} onClose={onClose} onSubmit={save}>
-      <Field label="Keterangan"><input autoFocus required maxLength={50} value={name} onChange={(e) => setName(e.target.value)} placeholder="Mis. Tunai, Rekening BCA" className={inputCls} /></Field>
-      <Field label="Jumlah"><AmountInput required large value={amount} onChange={setAmount} /></Field>
+    <FormModal title={`Saldo awal: ${item.name}`} onClose={onClose} onSubmit={save}>
+      <Field label="Jumlah" hint={OPENING[item.kind]}><AmountInput autoFocus large value={amount} onChange={setAmount} /></Field>
     </FormModal>
   )
 }
 
+const OPENING = { cash: 'Tunai dan rekening untuk kebutuhan sehari-hari', savings: 'Uang yang sudah ditabung sebelumnya' }
+
 /** Uang yang sudah ada sebelum mulai mencatat; dikelola admin dan super admin. */
 function OpeningCard({ notify }) {
-  const [modal, setModal] = useState(null)
-  const close = () => setModal(null)
-  const query = useQuery(() => run(supabase.from('opening_balances').select('id,name,amount').order('id')), [])
-  const saved = (msg) => { close(); notify(msg); query.reload() }
-  const remove = async () => {
-    await run(supabase.from('opening_balances').delete().eq('id', modal.item.id).select('id').single())
-    saved('Saldo awal dihapus.')
-  }
+  const [editing, setEditing] = useState(null)
+  const query = useQuery(() => run(supabase.from('opening_balances').select('id,kind,name,amount').order('kind')), [])
   return (
     <>
       <QueryView query={query}>
         {(rows) => (
           <div className={card}>
-            <div className="flex items-center justify-between gap-3 border-b border-sky-100 p-4">
-              <div>
-                <h2 className="font-semibold">Saldo awal: {rupiah(rows.reduce((a, r) => a + r.amount, 0))}</h2>
-                <p className="mt-0.5 text-xs text-slate-500">Uang yang sudah ada sebelum mulai mencatat. Tidak dihitung sebagai uang masuk.</p>
-              </div>
-              <button className={`${btn.primary} shrink-0`} onClick={() => setModal({ type: 'form' })}><Plus size={17} /> Tambah</button>
+            <div className="border-b border-sky-100 p-4">
+              <h2 className="font-semibold">Saldo awal: {rupiah(rows.reduce((a, r) => a + r.amount, 0))}</h2>
+              <p className="mt-0.5 text-xs text-slate-500">Uang yang sudah ada sebelum mulai mencatat. Cukup diisi sekali, dan tidak dihitung sebagai uang masuk.</p>
             </div>
-            {rows.length === 0 ? <Empty icon={Coins}>Belum ada saldo awal.</Empty> : (
-              <ul className="divide-y divide-sky-50">
-                {rows.map((r) => (
-                  <li key={r.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate font-semibold text-slate-900">{r.name}</span>
-                    <span className="shrink-0 font-bold tabular-nums text-slate-900">{rupiah(r.amount)}</span>
-                    <span className="-mr-2 flex shrink-0">
-                      <button className={iconBtn} onClick={() => setModal({ type: 'form', item: r })} aria-label={`Ubah ${r.name}`}><Pencil size={16} /></button>
-                      <button className={iconBtn} onClick={() => setModal({ type: 'delete', item: r })} aria-label={`Hapus ${r.name}`}><Trash2 size={16} /></button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <ul className="divide-y divide-sky-50">
+              {rows.map((r) => (
+                <li key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-slate-900">{r.name}</p>
+                    <p className="text-xs text-slate-500">{OPENING[r.kind]}</p>
+                  </div>
+                  <span className="shrink-0 font-bold tabular-nums text-slate-900">{rupiah(r.amount)}</span>
+                  <button className={`${iconBtn} -mr-2`} onClick={() => setEditing(r)} aria-label={`Ubah ${r.name}`} title="Ubah"><Pencil size={16} /></button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </QueryView>
-      {modal?.type === 'form' && <OpeningForm item={modal.item} onClose={close} onSaved={saved} />}
-      {modal?.type === 'delete' && <FormModal title="Hapus saldo awal?" submitLabel="Hapus" danger onClose={close} onSubmit={remove}><p className="text-sm"><b>{modal.item.name}</b> sebesar <b>{rupiah(modal.item.amount)}</b> akan dihapus, dan saldo di Dashboard berkurang sejumlah itu.</p></FormModal>}
+      {editing && <OpeningForm item={editing} onClose={() => setEditing(null)} onSaved={(msg) => { setEditing(null); notify(msg); query.reload() }} />}
     </>
   )
 }

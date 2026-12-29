@@ -6,6 +6,7 @@ import { addMonths, isoDate, monthEnd, monthLabel, monthStart, rupiah } from '..
 import { Empty, PageHeader, QueryView, btn, card, iconBtn } from '../components/ui.jsx'
 import { MonthlyChart } from '../components/charts.jsx'
 import { TX_SELECT, TransactionForm, TransactionList } from '../components/Transactions.jsx'
+import { SavingsCard } from '../components/Savings.jsx'
 import { applyScope } from '../lib/scope.js'
 
 function Stat({ label, value, sub, icon: Icon, tone }) {
@@ -60,11 +61,13 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
       <QueryView query={query}>
         {({ summary, recent, notes }) => {
           const now = summary.months.at(-1)
+          const cash = summary.balance - summary.savings
           const prev = summary.months.at(-2)
           return (
             <div className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Stat label="Saldo" value={rupiah(summary.balance)} sub={`Sampai akhir ${monthLabel(month)}`} icon={Wallet} tone="bg-sky-100 text-sky-700" />
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <Stat label="Uang tersedia" value={rupiah(cash)} sub={<>Total dengan tabungan: <span className="whitespace-nowrap">{rupiah(summary.balance)}</span></>} icon={Wallet} tone="bg-sky-100 text-sky-700" />
+                <SavingsCard savings={summary.savings} cash={cash} canManage={profile.role !== 'user'} isCurrent={month === monthStart()} sub={`Sampai akhir ${monthLabel(month)}`} onSaved={(msg) => { notify(msg); query.reload() }} />
                 <Stat label="Uang masuk" value={rupiah(now.in)} sub={versus(now.in, prev.in)} icon={ArrowDownLeft} tone="bg-emerald-50 text-emerald-700" />
                 <Stat label="Uang keluar" value={rupiah(now.out)} sub={versus(now.out, prev.out)} icon={ArrowUpRight} tone="bg-rose-50 text-rose-600" />
               </div>
