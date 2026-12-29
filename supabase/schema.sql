@@ -112,7 +112,8 @@ create table if not exists public.note_items (
 );
 create index if not exists note_items_note_idx on public.note_items (note_id);
 
--- Log aktivitas: diisi trigger di bawah, hanya bisa dibaca super admin, dan tidak bisa diubah lewat aplikasi.
+-- Log aktivitas: diisi trigger di bawah, hanya bisa dibaca dan dihapus super admin, dan tidak bisa ditambah atau diubah lewat aplikasi.
+-- Setiap penghapusan log meninggalkan satu baris baru: siapa yang menghapus dan berapa banyak.
 -- Nama pelaku disalin supaya tetap terbaca walau akunnya berganti nama atau dihapus.
 create table if not exists public.activity_logs (
   id bigint generated always as identity primary key,
@@ -128,6 +129,8 @@ create table if not exists public.activity_logs (
 -- Tulisan catatan sebelum dan sesudah diubah (perubahan lain cukup di description/detail).
 alter table public.activity_logs add column if not exists old_text text;
 alter table public.activity_logs add column if not exists new_text text;
+alter table public.activity_logs drop constraint if exists activity_logs_area_check;
+alter table public.activity_logs add constraint activity_logs_area_check check (area in ('transaksi', 'catatan', 'saldo_awal', 'pengguna', 'aktivitas'));
 create index if not exists activity_logs_created_idx on public.activity_logs (created_at desc, id desc);
 
 -- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
@@ -541,6 +544,24 @@ drop trigger if exists profiles_log on public.profiles;
 create trigger profiles_log after update or delete on public.profiles
   for each row execute function public.log_profiles();
 
+create or replace function public.log_deleted_logs()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v record;
+begin
+  select count(*) as n, to_char(min(created_at) at time zone 'Asia/Jakarta', 'DD-MM-YYYY') as d0,
+         to_char(max(created_at) at time zone 'Asia/Jakarta', 'DD-MM-YYYY') as d1 into v from gone;
+  if v.n > 0 then
+    perform public.log_activity('aktivitas', 'delete', '-', 'Menghapus ' || v.n || ' log aktivitas',
+      'log tanggal ' || v.d0 || case when v.d0 <> v.d1 then ' sampai ' || v.d1 else '' end);
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists activity_logs_deleted on public.activity_logs;
+create trigger activity_logs_deleted after delete on public.activity_logs
+  referencing old table as gone for each statement execute function public.log_deleted_logs();
+
 -- Kata sandi diganti lewat layanan login Supabase, yang tidak memberi tahu siapa pelakunya.
 -- Kata sandinya sendiri tidak pernah dicatat, dan kegagalan mencatat tidak boleh menghalangi penggantian.
 create or replace function public.log_password()
@@ -577,6 +598,10 @@ alter table public.activity_logs enable row level security;
 
 drop policy if exists activity_logs_select on public.activity_logs;
 create policy activity_logs_select on public.activity_logs for select to authenticated
+  using ((select public.is_super_admin()));
+
+drop policy if exists activity_logs_delete on public.activity_logs;
+create policy activity_logs_delete on public.activity_logs for delete to authenticated
   using ((select public.is_super_admin()));
 
 drop policy if exists profiles_select on public.profiles;
@@ -700,7 +725,7 @@ create policy tasks_delete on public.tasks for delete to authenticated
 
 revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances,
   public.notes, public.note_items, public.activity_logs from anon, authenticated;
-grant select on public.activity_logs to authenticated; -- hanya baca; RLS membatasi ke super admin
+grant select, delete on public.activity_logs to authenticated; -- RLS membatasi ke super admin
 grant select, update (full_name) on public.profiles to authenticated;
 grant select, delete, insert (kind, name, is_active), update (name, is_active) on public.categories to authenticated;
 grant select, delete,

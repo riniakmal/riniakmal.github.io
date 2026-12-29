@@ -16,7 +16,8 @@ Transaksi hanya bisa diubah pemiliknya atau super admin; catatan boleh diisi, di
 ## Aktivitas
 
 Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan, dan penghapusan di Transaksi, Catatan, Saldo awal, dan Pengguna.
-Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati, diubah, atau dihapus dari aplikasi. Login dan isi kata sandi tidak dicatat.
+Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati atau diubah dari aplikasi. Super admin bisa menghapus log;
+setiap penghapusan meninggalkan satu baris baru berisi siapa yang menghapus dan berapa banyak. Login dan isi kata sandi tidak dicatat.
 
 ## Transaksi dan saldo
 

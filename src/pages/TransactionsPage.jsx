@@ -1,25 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { FileSpreadsheet, Plus, Receipt, Search } from 'lucide-react'
-import { errMsg, fetchAll, run, supabase } from '../lib/supabase.js'
+import { useState } from 'react'
+import { FileSpreadsheet, Plus, Receipt } from 'lucide-react'
+import { errMsg, fetchAll, likePattern, run, supabase } from '../lib/supabase.js'
 import { useMedia, useQuery } from '../lib/hooks.js'
 import { applyScope } from '../lib/scope.js'
-import { addMonths, formatDate, monthEnd, monthStart, rupiah } from '../lib/format.js'
-import { ClearableInput, Empty, Field, FormModal, PageHeader, Pager, QueryView, Segmented, Spinner, btn, card, inputCls } from '../components/ui.jsx'
+import { formatDate, rupiah } from '../lib/format.js'
+import { Empty, Field, FormModal, PageHeader, Pager, QueryView, Spinner, btn, card, inputCls } from '../components/ui.jsx'
 import { exportTransactions } from '../lib/exportExcel.js'
-import { DEFAULT_SORT, SortSelect, TX_SELECT, TransactionForm, TransactionList, TransactionTable, applySort } from '../components/Transactions.jsx'
-
-const SIZES = [10, 25, 50, 100]
-const SIZE_KEY = 'catatan-keuangan.baris'
-const savedSize = () => {
-  try { const n = Number(localStorage.getItem(SIZE_KEY)); return SIZES.includes(n) ? n : SIZES[0] } catch { return SIZES[0] }
-}
-
-/** Rentang tanggal tombol cepat; dihitung saat dipakai supaya tetap benar bila aplikasi terbuka melewati pergantian bulan. */
-const ranges = () => {
-  const now = monthStart()
-  const prev = addMonths(now, -1)
-  return { now: { from: now, to: monthEnd(now) }, prev: { from: prev, to: monthEnd(prev) }, all: { from: '', to: '' } }
-}
+import { QuickDates, SIZES, SearchField, SortSelect, dateRanges, useList } from '../components/table.jsx'
+import { DEFAULT_SORT, SORT_OPTIONS, TX_SELECT, TransactionForm, TransactionList, TransactionTable, applySort } from '../components/Transactions.jsx'
 
 const sumByKind = (rows) => rows.reduce((sum, r) => ({ ...sum, [r.kind]: sum[r.kind] + r.amount }), { in: 0, out: 0 })
 
@@ -31,21 +19,16 @@ const Total = ({ label, value, dot }) => (
 )
 
 export default function TransactionsPage({ profile, categories, wallets, notify }) {
-  const [f, setF] = useState(() => ({ ...ranges().now, kind: '' }))
-  const [search, setSearch] = useState('')
-  const [term, setTerm] = useState('')
-  const [page, setPage] = useState(0)
-  const [size, setSize] = useState(savedSize)
-  const [sort, setSort] = useState(DEFAULT_SORT)
+  const [f, setF] = useState(() => ({ ...dateRanges().now, kind: '' }))
+  const list = useList({ sizeKey: 'catatan-keuangan.baris', defaultSort: DEFAULT_SORT })
+  const { term, page, setPage, size, sort } = list
   const wide = useMedia('(min-width: 768px)')
-  const listRef = useRef(null)
   const [form, setForm] = useState(null) // { tx } saat formulir terbuka
   const [deleting, setDeleting] = useState(null)
   const [exporting, setExporting] = useState(false)
   const isSuper = profile.role === 'super_admin'
 
   const set = (patch) => { setF((v) => ({ ...v, ...patch })); setPage(0) }
-  useEffect(() => { const t = setTimeout(() => { setTerm(search.trim()); setPage(0) }, 350); return () => clearTimeout(t) }, [search])
 
   /** Transaksi sesuai semua filter di layar; dipakai daftar, total, dan export supaya selalu cocok. */
   const filtered = (columns, options) => {
@@ -53,36 +36,17 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
     if (f.from) q = q.gte('tx_date', f.from)
     if (f.to) q = q.lte('tx_date', f.to)
     if (f.kind) q = q.eq('kind', f.kind)
-    if (term) q = q.ilike('note', `%${term.replace(/[\\%_]/g, '\\$&')}%`)
+    if (term) q = q.ilike('note', likePattern(term))
     return q
   }
 
   const query = useQuery(async () => {
-    const load = (n) => run(applySort(filtered(TX_SELECT, { count: 'exact' }), sort).range(n * size, n * size + size - 1))
-    const loadPage = async () => {
-      // Halaman ini bisa sudah tidak ada bila datanya dihapus dari perangkat lain (PGRST103): kembali ke halaman pertama.
-      const list = await load(page).catch((e) => { if (e.code !== 'PGRST103') throw e })
-      if (page === 0 || list?.rows.length) return list
-      setPage(0)
-      return load(0)
-    }
-    const [list, amounts] = await Promise.all([loadPage(), fetchAll(() => filtered('id,kind,amount').order('id'))])
-    return { ...list, totals: sumByKind(amounts) }
+    const [rows, amounts] = await Promise.all([
+      list.load(() => applySort(filtered(TX_SELECT, { count: 'exact' }), sort)),
+      fetchAll(() => filtered('id,kind,amount').order('id')),
+    ])
+    return { ...rows, totals: sumByKind(amounts) }
   }, [f, term, page, size, sort, profile.id])
-
-  const changeSort = (next) => { setSort(next); setPage(0) }
-  const changeSize = (n) => {
-    setSize(n)
-    setPage(0)
-    try { localStorage.setItem(SIZE_KEY, n) } catch { /* penyimpanan browser dimatikan */ }
-  }
-  /** Pindah halaman; bila awal daftar sudah tergulir ke atas layar, kembali ke sana. */
-  const changePage = (n) => {
-    setPage(n)
-    if (listRef.current?.getBoundingClientRect().top < 0) listRef.current.scrollIntoView()
-  }
-
-  const quick = Object.entries(ranges()).find(([, r]) => r.from === f.from && r.to === f.to)?.[0] // kosong = tanggal pilihan sendiri
 
   const exportExcel = async () => {
     setExporting(true)
@@ -113,20 +77,18 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
       </PageHeader>
 
       <div className={`${card} mb-4 grid grid-cols-2 gap-3 p-4 md:grid-cols-4`}>
-        <div className="col-span-full sm:max-w-md"><Segmented label="Rentang tanggal" value={quick} onChange={(k) => set(ranges()[k])} options={[['now', 'Bulan ini'], ['prev', 'Bulan lalu'], ['all', 'Semua']]} /></div>
+        <div className="col-span-full sm:max-w-md"><QuickDates from={f.from} to={f.to} onChange={set} /></div>
         <Field label="Dari"><input type="date" value={f.from} max={f.to || undefined} onChange={(e) => set({ from: e.target.value })} className={inputCls} /></Field>
         <Field label="Sampai"><input type="date" value={f.to} min={f.from || undefined} onChange={(e) => set({ to: e.target.value })} className={inputCls} /></Field>
         <Field label="Jenis">
           <select value={f.kind} onChange={(e) => set({ kind: e.target.value })} className={inputCls}><option value="">Semua jenis</option><option value="in">Uang masuk</option><option value="out">Uang keluar</option></select>
         </Field>
-        <Field label="Cari keterangan">
-          <span className="relative block"><Search size={16} className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-slate-400" /><ClearableInput aria-label="Cari keterangan" enterKeyHint="search" value={search} onChange={setSearch} clearLabel="Kosongkan pencarian" placeholder="Mis. belanja" className="!pl-9" /></span>
-        </Field>
+        <SearchField label="Cari keterangan" placeholder="Mis. belanja" list={list} />
       </div>
 
       <QueryView query={query}>
         {({ rows, count, totals }) => {
-          const list = { rows, canEdit: (t) => isSuper || t.user_id === profile.id, onEdit: (tx) => setForm({ tx }), onDelete: setDeleting }
+          const table = { rows, canEdit: (t) => isSuper || t.user_id === profile.id, onEdit: (tx) => setForm({ tx }), onDelete: setDeleting }
           return (
             <>
               <div className={`${card} mb-4 grid grid-cols-3 gap-3 p-4`}>
@@ -134,14 +96,14 @@ export default function TransactionsPage({ profile, categories, wallets, notify 
                 <Total label="Uang keluar" value={totals.out} dot="bg-[#e8604c]" />
                 <Total label="Selisih" value={totals.in - totals.out} />
               </div>
-              <div ref={listRef} className={`${card} scroll-mt-20 lg:scroll-mt-4`}>
+              <div ref={list.ref} className={`${card} scroll-mt-20 lg:scroll-mt-4`}>
                 <div className="flex min-h-12 items-center justify-between gap-3 border-b border-sky-100 px-4 py-2 text-sm text-slate-500">
                   <p>{count} transaksi</p>
-                  {!wide && rows.length > 1 && <SortSelect sort={sort} onSort={changeSort} />}
+                  {!wide && rows.length > 1 && <SortSelect sort={sort} onSort={list.onSort} options={SORT_OPTIONS} />}
                 </div>
                 {rows.length === 0 ? <Empty icon={Receipt}>Tidak ada transaksi yang cocok.</Empty>
-                  : wide ? <TransactionTable {...list} sort={sort} onSort={changeSort} /> : <TransactionList {...list} />}
-                <Pager page={page} size={size} sizes={SIZES} count={count} busy={query.loading} onPage={changePage} onSize={changeSize} />
+                  : wide ? <TransactionTable {...table} sort={sort} onSort={list.onSort} /> : <TransactionList {...table} />}
+                <Pager page={page} size={size} sizes={SIZES} count={count} busy={query.loading} onPage={list.onPage} onSize={list.onSize} />
               </div>
             </>
           )

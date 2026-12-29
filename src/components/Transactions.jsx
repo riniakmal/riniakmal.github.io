@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowDownLeft, ArrowUp, ArrowUpRight, ChevronsUpDown, Pencil, Trash2 } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Pencil, Trash2 } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
 import { formatDate, isoDate, rupiah } from '../lib/format.js'
 import { AmountInput, Field, FormModal, PrivateBadge, Segmented, iconBtn, inputCls } from './ui.jsx'
+import { SortTh, headCls } from './table.jsx'
 
 export const TX_SELECT = 'id,user_id,kind,amount,category_id,wallet_id,note,tx_date,is_shared,categories(name),profiles(full_name)'
 
@@ -75,39 +76,20 @@ export function applySort(query, sort) {
   return query.order('created_at', { ascending: key === 'date' && ascending }).order('id')
 }
 
-/** Pilihan urutan untuk HP, pengganti judul kolom. */
-export function SortSelect({ sort, onSort }) {
-  return (
-    <select aria-label="Urutkan" value={sort} onChange={(e) => onSort(e.target.value)} className="rounded-lg border border-sky-200 bg-white px-2 py-1.5 text-sm text-slate-700 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-300/50">
-      <option value="date:desc">Terbaru</option><option value="date:asc">Terlama</option>
-      <option value="amount:desc">Jumlah terbesar</option><option value="amount:asc">Jumlah terkecil</option>
-      <option value="note:asc">Keterangan A–Z</option><option value="note:desc">Keterangan Z–A</option>
-      <option value="kind:asc">Uang masuk dulu</option><option value="kind:desc">Uang keluar dulu</option>
-      <option value="by:asc">Oleh A–Z</option><option value="by:desc">Oleh Z–A</option>
-    </select>
-  )
-}
+export const SORT_OPTIONS = [
+  ['date:desc', 'Terbaru'], ['date:asc', 'Terlama'], ['amount:desc', 'Jumlah terbesar'], ['amount:asc', 'Jumlah terkecil'],
+  ['note:asc', 'Keterangan A–Z'], ['note:desc', 'Keterangan Z–A'], ['kind:asc', 'Uang masuk dulu'], ['kind:desc', 'Uang keluar dulu'],
+  ['by:asc', 'Oleh A–Z'], ['by:desc', 'Oleh Z–A'],
+]
 
 /** Tabel transaksi untuk layar lebar; klik judul kolom untuk mengurutkan. */
 export function TransactionTable({ rows, sort, onSort, canEdit, onEdit, onDelete }) {
-  const [key, dir] = sort.split(':')
   return (
     <table className="w-full table-fixed text-left text-sm">
       <thead>
         <tr>
-          {COLUMNS.map(([k, label, , first, width]) => {
-            const active = k === key
-            const Icon = !active ? ChevronsUpDown : dir === 'asc' ? ArrowUp : ArrowDown
-            return (
-              <th key={k} scope="col" aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined} className={`${width} z-10 bg-sky-50 px-2 py-1.5 lg:sticky lg:top-0 ${k === 'amount' ? 'text-right' : ''}`}>
-                <button onClick={() => onSort(`${k}:${active ? (dir === 'asc' ? 'desc' : 'asc') : first}`)} title={`Urutkan menurut ${label.toLowerCase()}`}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 font-semibold transition hover:bg-sky-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${active ? 'text-sky-900' : 'text-slate-600'}`}>
-                  {label} <Icon size={14} className={active ? 'text-sky-700' : 'text-slate-400'} />
-                </button>
-              </th>
-            )
-          })}
-          <th scope="col" className="z-10 w-24 bg-sky-50 lg:sticky lg:top-0"><span className="sr-only">Aksi</span></th>
+          {COLUMNS.map(([k, label, , first, width]) => <SortTh key={k} id={k} label={label} first={first} sort={sort} onSort={onSort} className={`${width} ${k === 'amount' ? 'text-right' : ''}`} />)}
+          <th scope="col" className={`${headCls} w-24`}><span className="sr-only">Aksi</span></th>
         </tr>
       </thead>
       <tbody className="divide-y divide-sky-50">

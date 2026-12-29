@@ -41,6 +41,14 @@ export async function run(query) {
   return count == null ? data : { rows: data, count }
 }
 
+/** Pola ilike "mengandung kata ini"; tanda khusus di dalamnya dicari apa adanya. */
+export const likePattern = (term) => `%${term.replace(/[\\%_]/g, '\\$&')}%`
+/** Filter .or(): kata ada di salah satu kolom. Dikutip supaya koma dan kurung aman. */
+export const anyColumnLike = (columns, term) => {
+  const quoted = `"${likePattern(term).replace(/[\\"]/g, '\\$&')}"`
+  return columns.map((c) => `${c}.ilike.${quoted}`).join(',')
+}
+
 /** Mengambil semua baris; server membatasi 1.000 baris per permintaan. `build` harus memakai urutan yang pasti. */
 export async function fetchAll(build) {
   const all = []
