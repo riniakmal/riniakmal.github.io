@@ -38,7 +38,7 @@ export function TransactionForm({ tx, categories, wallets, onClose, onSaved }) {
 
   return (
     <FormModal title={tx ? 'Ubah transaksi' : 'Tambah transaksi'} onClose={onClose} onSubmit={save}>
-      <Segmented label="Jenis transaksi" value={f.kind} onChange={(kind) => set({ kind })} options={[['out', 'Uang keluar', ArrowUpRight], ['in', 'Uang masuk', ArrowDownLeft]]} />
+      <Segmented label="Jenis transaksi" value={f.kind} onChange={(kind) => set({ kind })} options={[['in', 'Uang masuk', ArrowDownLeft], ['out', 'Uang keluar', ArrowUpRight]]} />
       <Field label="Jumlah">
         <AmountInput autoFocus required large value={f.amount} onChange={(amount) => set({ amount })} />
       </Field>
