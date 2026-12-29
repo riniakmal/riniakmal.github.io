@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { LogOut } from 'lucide-react'
 import { run, supabase } from './lib/supabase.js'
 import { useQuery, useRoute } from './lib/hooks.js'
-import { Notice, Spinner, Toast, btn } from './components/ui.jsx'
+import { HeartLoader, Notice, Toast, btn } from './components/ui.jsx'
 import Layout, { canOpen } from './components/Layout.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
@@ -45,7 +45,7 @@ function SignedIn({ userId }) {
               <button className={btn.primary} onClick={base.reload}>Coba lagi</button>
             </div>
           </>
-        ) : <Spinner size={32} />}
+        ) : <HeartLoader />}
       </Center>
     )
   }
@@ -71,6 +71,6 @@ export default function App() {
   }, [])
 
   if (!supabase) return <Center><Notice>Supabase belum tersambung. Isi URL dan publishable key di src/lib/supabase.js (langkahnya ada di README.md).</Notice></Center>
-  if (userId === undefined) return <Center><Spinner size={32} /></Center>
+  if (userId === undefined) return <Center><HeartLoader /></Center>
   return userId ? <SignedIn key={userId} userId={userId} /> : <LoginPage />
 }

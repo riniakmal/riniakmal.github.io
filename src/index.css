@@ -9,3 +9,12 @@ body {
   color: var(--color-slate-800);
 }
 button:not(:disabled), select { cursor: pointer; }
+
+/* Tanda memuat: hati terisi dari bawah ke atas, lalu memudar dan mengulang. */
+@keyframes heart-fill {
+  0% { clip-path: inset(88% 0 0 0); opacity: 1; }
+  65%, 80% { clip-path: inset(0); opacity: 1; }
+  100% { clip-path: inset(0); opacity: 0; }
+}
+.heart-fill { animation: heart-fill 1.5s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .heart-fill { animation: none; } }

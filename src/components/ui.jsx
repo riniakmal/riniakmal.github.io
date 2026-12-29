@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Eye, EyeOff, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Eye, EyeOff, Heart, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
 import { errMsg } from '../lib/supabase.js'
 import { digits } from '../lib/format.js'
 
@@ -13,6 +13,13 @@ export const iconBtn = 'inline-flex h-9 w-9 shrink-0 items-center justify-center
 export const card = 'rounded-2xl border border-sky-100 bg-white shadow-sm shadow-sky-100'
 export const inputCls = 'w-full rounded-xl border border-sky-200 bg-white px-3 py-2.5 text-base text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-300/50 sm:text-sm'
 
+/** Tanda memuat halaman. Untuk di dalam tombol, pakai Spinner. */
+export const HeartLoader = () => (
+  <span role="img" aria-label="Memuat" className="relative inline-block h-11 w-11 text-red-500">
+    <Heart size={44} strokeWidth={1.75} className="absolute inset-0" />
+    <Heart size={44} strokeWidth={1.75} fill="currentColor" className="heart-fill absolute inset-0" />
+  </span>
+)
 export const Spinner = ({ size = 16 }) => <LoaderCircle size={size} className="animate-spin" aria-label="Memuat" />
 
 export function Field({ label, hint, children }) {
@@ -90,7 +97,7 @@ export function QueryView({ query, children }) {
       </div>
     )
   }
-  if (!query.data) return <div className="flex justify-center py-16 text-sky-600"><Spinner size={28} /></div>
+  if (!query.data) return <div className="flex justify-center py-16"><HeartLoader /></div>
   return <div className={`transition-opacity ${query.loading ? 'opacity-60' : ''}`}>{children(query.data)}</div>
 }
 
