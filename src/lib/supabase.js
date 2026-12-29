@@ -40,6 +40,16 @@ export async function run(query) {
   return count == null ? data : { rows: data, count }
 }
 
+/** Mengambil semua baris; server membatasi 1.000 baris per permintaan. `build` harus memakai urutan yang pasti. */
+export async function fetchAll(build) {
+  const all = []
+  for (let from = 0; ; from += 1000) {
+    const part = await run(build().range(from, from + 999))
+    all.push(...part)
+    if (part.length < 1000) return all
+  }
+}
+
 /** Memanggil Edge Function khusus super admin. */
 export async function manageUser(body) {
   const { data, error } = await supabase.functions.invoke('kelola-pengguna', { body })
