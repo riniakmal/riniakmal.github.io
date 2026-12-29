@@ -53,7 +53,19 @@ function EditableTitle({ title, onSave }) {
   )
 }
 
+/** Satu barang. Menghapus perlu konfirmasi di baris itu juga; Batal menempati posisi X supaya klik ganda tidak menghapus. */
 function Item({ item, onToggle, onRemove }) {
+  const [asking, setAsking] = useState(false)
+  if (asking) {
+    return (
+      <li key="tanya" role="group" aria-label={`Konfirmasi hapus ${item.text}`} className="my-1 flex items-center gap-2 rounded-xl bg-red-50 py-1.5 pl-3 pr-1.5"
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setAsking(false) } }}>
+        <span className="min-w-0 flex-1 break-words text-sm text-slate-900">Hapus <b>{item.text}</b>?</span>
+        <button className={`${btn.danger} shrink-0 !px-3 !py-2`} onClick={() => onRemove(item)}>Hapus</button>
+        <button autoFocus className={`${btn.secondary} shrink-0 !px-3 !py-2`} onClick={() => setAsking(false)}>Batal</button>
+      </li>
+    )
+  }
   return (
     <li className="flex items-center gap-1">
       <button role="checkbox" aria-checked={item.is_done} onClick={() => onToggle(item)}
@@ -61,7 +73,7 @@ function Item({ item, onToggle, onRemove }) {
         <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-2 border-sky-400 ${item.is_done ? 'bg-sky-300 text-sky-950' : ''}`}>{item.is_done && <Check size={15} strokeWidth={3} />}</span>
         <span className={`min-w-0 break-words ${item.is_done ? 'text-slate-500 line-through' : 'text-slate-900'}`}>{item.text}</span>
       </button>
-      <button className={`${iconBtn} -mr-2`} onClick={() => onRemove(item)} aria-label={`Hapus ${item.text}`}><X size={16} /></button>
+      <button className={`${iconBtn} -mr-2`} onClick={() => setAsking(true)} aria-label={`Hapus ${item.text}`}><X size={16} /></button>
     </li>
   )
 }
@@ -69,6 +81,7 @@ function Item({ item, onToggle, onRemove }) {
 /** Isi checklist. Perubahan langsung tampil, lalu disimpan. `addRef` menambahkan barang yang masih terketik. */
 function ListBody({ note, setNote, attempt, addRef }) {
   const [text, setText] = useState('')
+  const input = useRef(null)
   const todo = note.note_items.filter((i) => !i.is_done)
   const done = note.note_items.filter((i) => i.is_done)
   const setItems = (fn) => setNote((n) => ({ ...n, note_items: fn(n.note_items) }))
@@ -97,7 +110,13 @@ function ListBody({ note, setNote, attempt, addRef }) {
   return (
     <>
       <form onSubmit={(e) => { e.preventDefault(); add() }} className="flex gap-2">
-        <input autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mis. beras 5 kg" className={inputCls} />
+        <div className="relative min-w-0 flex-1">
+          <input ref={input} autoFocus aria-label="Tambah isi catatan" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} placeholder="Mis. beras 5 kg" className={`${inputCls} ${text ? '!pr-11' : ''}`} />
+          {text && (
+            <button type="button" onClick={() => { setText(''); input.current.focus() }} aria-label="Kosongkan tulisan" title="Kosongkan tulisan"
+              className="absolute inset-y-0 right-1 my-auto inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"><X size={18} strokeWidth={2.5} /></button>
+          )}
+        </div>
         <button type="submit" disabled={!text.trim()} className={`${btn.primary} shrink-0`} aria-label="Tambahkan"><Plus size={18} /></button>
       </form>
       <section aria-label="Belum" className="mt-5">
