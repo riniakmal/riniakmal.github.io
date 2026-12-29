@@ -19,6 +19,12 @@ Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan,
 Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati atau diubah dari aplikasi. Super admin bisa menghapus log;
 setiap penghapusan meninggalkan satu baris baru berisi siapa yang menghapus dan berapa banyak. Login dan isi kata sandi tidak dicatat.
 
+## Pasang di layar utama
+
+Menu **Akun** punya kartu "Pasang aplikasi": tombol langsung di Chrome/Edge, atau langkah manual di iPhone. Aplikasi tetap
+memerlukan internet; sengaja tanpa *service worker* supaya versi terbaru selalu yang terbuka.
+Ikon PNG di `public/` dibuat dari `public/icon.svg`.
+
 ## Transaksi dan saldo
 
 - Transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama.

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { CircleCheck, Download } from 'lucide-react'
+import { useInstall } from '../lib/install.js'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { ROLE_LABEL } from '../components/Layout.jsx'
 import { Field, Notice, PageHeader, PasswordInput, Spinner, btn, card, inputCls } from '../components/ui.jsx'
@@ -19,6 +21,32 @@ function Section({ title, submitLabel, onSubmit, children }) {
       {error && <Notice>{error}</Notice>}
       <button type="submit" disabled={busy} className={btn.primary}>{busy && <Spinner />} {submitLabel}</button>
     </form>
+  )
+}
+
+const STEPS = {
+  apple: ['Buka alamat ini di Safari.', 'Tekan tombol Bagikan (kotak dengan panah ke atas). Bila tidak terlihat, tekan tombol titik tiga dulu.', 'Pilih "Tambah ke Layar Utama", lalu tekan Tambah.'],
+  other: ['Buka alamat ini di Chrome.', 'Tekan menu titik tiga di pojok kanan atas.', 'Pilih "Tambahkan ke layar utama" atau "Instal aplikasi".'],
+}
+
+/** Tidak tampil bila sudah dibuka sebagai aplikasi. */
+function InstallCard() {
+  const { opened, installed, install, isApple } = useInstall()
+  if (opened) return null
+  return (
+    <section className={`${card} space-y-3 p-5 md:col-span-2`}>
+      <h2 className="font-semibold text-slate-900">Pasang aplikasi</h2>
+      {installed ? (
+        <p className="flex items-center gap-2 text-sm text-slate-600"><CircleCheck size={18} className="shrink-0 text-emerald-600" /> Sudah terpasang. Buka lewat ikon Keuangan.</p>
+      ) : (
+        <>
+          <p className="text-sm text-slate-600">Buka langsung dari ikon di layar utama, tanpa mengetik alamat.</p>
+          {install
+            ? <button type="button" onClick={install} className={btn.primary}><Download size={17} /> Pasang</button>
+            : <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-600">{STEPS[isApple ? 'apple' : 'other'].map((s) => <li key={s}>{s}</li>)}</ol>}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -47,6 +75,7 @@ export default function AccountPage({ profile, reloadBase, notify }) {
     <>
       <PageHeader title="Akun" sub={`${profile.email} • ${ROLE_LABEL[profile.role]}`} />
       <div className="grid gap-4 md:grid-cols-2">
+        <InstallCard />
         <Section title="Profil" submitLabel="Simpan nama" onSubmit={saveName}>
           <Field label="Nama"><input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} className={inputCls} /></Field>
         </Section>
