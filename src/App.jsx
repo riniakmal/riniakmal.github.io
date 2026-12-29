@@ -7,14 +7,13 @@ import Layout from './components/Layout.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import TransactionsPage from './pages/TransactionsPage.jsx'
-import WalletsPage from './pages/WalletsPage.jsx'
 import TasksPage from './pages/TasksPage.jsx'
 import AdminPage from './pages/AdminPage.jsx'
 import AccountPage from './pages/AccountPage.jsx'
 
 const Center = ({ children }) => <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-4 p-4 text-sky-700">{children}</div>
 
-const PAGES = { dashboard: DashboardPage, transaksi: TransactionsPage, dompet: WalletsPage, tugas: TasksPage, admin: AdminPage, akun: AccountPage }
+const PAGES = { dashboard: DashboardPage, transaksi: TransactionsPage, tugas: TasksPage, admin: AdminPage, akun: AccountPage }
 
 function SignedIn({ userId }) {
   const route = useRoute()

@@ -1,29 +1,26 @@
 # Catatan Keuangan
 
-Pencatatan uang masuk/keluar, beberapa dompet, dan checklist tugas untuk keluarga. React + Vite + Tailwind, backend Supabase.
+Pencatatan uang masuk/keluar, dan checklist tugas untuk keluarga. React + Vite + Tailwind, backend Supabase.
 
 ## Peran
 
 | Peran | Bisa apa |
 |---|---|
 | **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi |
-| **Admin** | Mengelola kategori. Tidak bisa melihat catatan pribadi orang lain |
+| **Admin** | Mengelola saldo awal. Tidak bisa melihat catatan pribadi orang lain |
 | **Anggota** | Mencatat transaksi dan tugas |
 
 Tiap transaksi dan tugas bersifat **Bersama** (terlihat semua anggota) atau **Pribadi** (hanya pemilik dan super admin).
 Transaksi bersama hanya bisa diubah pemiliknya atau super admin; tugas bersama boleh dicentang dan diubah siapa saja.
 
-## Dompet
+## Transaksi dan saldo
 
-- Formulir transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama, masuk ke dompet
-  bersama pertama ("Kas Keluarga") dengan kategori "Lainnya". Transfer antar dompet tidak dihitung sebagai uang masuk/keluar.
-- Dompet **bersama** dipakai semua anggota, dan semua transaksinya terlihat bersama. Dompet **pribadi** hanya dipakai pemiliknya;
-  transaksinya boleh ditandai Bersama atau Pribadi. Jenis ini tidak bisa diubah setelah dompet dibuat.
-- Belanja Bersama yang dibayar dari dompet pribadi anggota lain tetap masuk pengeluaran keluarga, tetapi tidak mengurangi total saldo yang Anda lihat.
-- Isi awal dompet dicatat di **Saldo awal** dompet, bukan sebagai uang masuk.
+- Transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama.
+- **Saldo awal** (menu Admin) adalah uang yang sudah ada sebelum mulai mencatat. Menambah saldo, tidak dihitung sebagai uang masuk.
+- Tabel `wallets`, `transfers`, dan `categories` masih ada di database tetapi tidak punya menu. Transaksi baru otomatis memakai
+  dompet bersama pertama ("Kas Keluarga") dan kategori "Lainnya".
 
-Memperbarui dari tahap 1: jalankan ulang seluruh `supabase/schema.sql` di SQL Editor. Transaksi lama masuk ke dompet
-"Kas Keluarga" (bersama) atau "Dompet Pribadi" (pribadi).
+Setiap kali `supabase/schema.sql` berubah, jalankan ulang seluruh isinya di SQL Editor. Aman dijalankan berulang.
 
 ## Pemasangan Supabase (sekali saja)
 

@@ -7,7 +7,6 @@ export const ROLE_LABEL = { user: 'Anggota', admin: 'Admin', super_admin: 'Super
 const MENU = [
   ['dashboard', 'Dashboard', LayoutDashboard],
   ['transaksi', 'Transaksi', ArrowLeftRight],
-  ['dompet', 'Dompet', Wallet],
   ['tugas', 'Tugas', ListChecks],
   ['admin', 'Admin', ShieldCheck],
   ['akun', 'Akun', UserRound],

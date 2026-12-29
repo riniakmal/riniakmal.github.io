@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { KeyRound, Pencil, Plus, Tags, Trash2, UserPlus, Users } from 'lucide-react'
+import { KeyRound, Pencil, PiggyBank, Plus, Trash2, UserPlus } from 'lucide-react'
 import { manageUser, run, supabase } from '../lib/supabase.js'
+import { useQuery } from '../lib/hooks.js'
+import { rupiah } from '../lib/format.js'
 import { ROLE_LABEL } from '../components/Layout.jsx'
-import { ActiveField, Field, FormModal, PageHeader, PasswordInput, Segmented, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
+import { ActiveField, AmountInput, Empty, Field, FormModal, PageHeader, PasswordInput, QueryView, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 function RoleField({ value, onChange }) {
   return (
-    <Field label="Peran" hint="Admin bisa mengatur kategori, tetapi tidak bisa melihat catatan pribadi orang lain.">
+    <Field label="Peran" hint="Admin bisa mengelola saldo awal, tetapi tidak bisa melihat catatan pribadi orang lain.">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}><option value="user">Anggota</option><option value="admin">Admin</option></select>
     </Field>
   )
@@ -46,7 +48,7 @@ function ResetForm({ user, onClose, onSaved }) {
   )
 }
 
-function UsersTab({ members, profile, onSaved }) {
+function UsersCard({ members, profile, onSaved }) {
   const [modal, setModal] = useState(null)
   const close = () => setModal(null)
   const saved = (msg) => { close(); onSaved(msg) }
@@ -79,66 +81,79 @@ function UsersTab({ members, profile, onSaved }) {
   )
 }
 
-function CategoryForm({ category, kind, onClose, onSaved }) {
-  const [name, setName] = useState(category?.name ?? '')
-  const [active, setActive] = useState(category?.is_active ?? true)
+function OpeningForm({ item, onClose, onSaved }) {
+  const [name, setName] = useState(item?.name ?? '')
+  const [amount, setAmount] = useState(item?.amount ?? 0)
   const save = async () => {
-    const row = { name: name.trim(), is_active: active }
-    if (!row.name) throw new Error('Nama kategori wajib diisi.')
-    if (category) await run(supabase.from('categories').update(row).eq('id', category.id).select('id').single())
-    else await run(supabase.from('categories').insert({ ...row, kind }))
-    onSaved('Kategori disimpan.')
+    const row = { name: name.trim(), amount }
+    if (!row.name) throw new Error('Keterangan wajib diisi.')
+    if (!row.amount) throw new Error('Jumlah harus lebih dari 0.')
+    if (item) await run(supabase.from('opening_balances').update(row).eq('id', item.id).select('id').single())
+    else await run(supabase.from('opening_balances').insert(row))
+    onSaved(item ? 'Saldo awal diperbarui.' : 'Saldo awal ditambahkan.')
   }
   return (
-    <FormModal title={`${category ? 'Ubah' : 'Tambah'} kategori uang ${kind === 'in' ? 'masuk' : 'keluar'}`} onClose={onClose} onSubmit={save}>
-      <Field label="Nama kategori"><input autoFocus required maxLength={50} value={name} onChange={(e) => setName(e.target.value)} className={inputCls} /></Field>
-      {category && <ActiveField value={active} onChange={setActive}><span>Aktif<span className="block text-xs text-slate-500">Kategori nonaktif tidak muncul saat menambah transaksi.</span></span></ActiveField>}
+    <FormModal title={item ? 'Ubah saldo awal' : 'Tambah saldo awal'} onClose={onClose} onSubmit={save}>
+      <Field label="Keterangan"><input autoFocus required maxLength={50} value={name} onChange={(e) => setName(e.target.value)} placeholder="Mis. Tunai, Rekening BCA" className={inputCls} /></Field>
+      <Field label="Jumlah"><AmountInput required large value={amount} onChange={setAmount} /></Field>
     </FormModal>
   )
 }
 
-function CategoriesTab({ categories, onSaved }) {
+/** Uang yang sudah ada sebelum mulai mencatat; dikelola admin dan super admin. */
+function OpeningCard({ notify }) {
   const [modal, setModal] = useState(null)
   const close = () => setModal(null)
-  const saved = (msg) => { close(); onSaved(msg) }
+  const query = useQuery(() => run(supabase.from('opening_balances').select('id,name,amount').order('id')), [])
+  const saved = (msg) => { close(); notify(msg); query.reload() }
   const remove = async () => {
-    const { error } = await supabase.from('categories').delete().eq('id', modal.category.id)
-    if (error) throw error.code === '23503' || error.code === '23001' ? new Error('Kategori ini sudah dipakai di transaksi. Nonaktifkan saja lewat tombol ubah.') : error
-    saved('Kategori dihapus.')
+    await run(supabase.from('opening_balances').delete().eq('id', modal.item.id).select('id').single())
+    saved('Saldo awal dihapus.')
   }
   return (
     <>
-      <div className="grid gap-4 md:grid-cols-2">
-        {[['in', 'Uang masuk'], ['out', 'Uang keluar']].map(([kind, title]) => (
-          <div key={kind} className={`${card} self-start`}>
-            <div className="flex items-center justify-between border-b border-sky-100 p-4"><h2 className="font-semibold">{title}</h2><button className={btn.secondary} onClick={() => setModal({ type: 'form', kind })}><Plus size={16} /> Tambah</button></div>
-            <ul className="divide-y divide-sky-50">
-              {categories.filter((c) => c.kind === kind).map((c) => (
-                <li key={c.id} className="flex items-center gap-2 px-4 py-1.5 text-sm">
-                  <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>{!c.is_active && <Status active={false} />}
-                  <button className={iconBtn} onClick={() => setModal({ type: 'form', kind, category: c })} aria-label={`Ubah ${c.name}`}><Pencil size={15} /></button>
-                  <button className={`${iconBtn} -mr-2`} onClick={() => setModal({ type: 'delete', category: c })} aria-label={`Hapus ${c.name}`}><Trash2 size={15} /></button>
-                </li>
-              ))}
-            </ul>
+      <QueryView query={query}>
+        {(rows) => (
+          <div className={card}>
+            <div className="flex items-center justify-between gap-3 border-b border-sky-100 p-4">
+              <div>
+                <h2 className="font-semibold">Saldo awal: {rupiah(rows.reduce((a, r) => a + r.amount, 0))}</h2>
+                <p className="mt-0.5 text-xs text-slate-500">Uang yang sudah ada sebelum mulai mencatat. Tidak dihitung sebagai uang masuk.</p>
+              </div>
+              <button className={`${btn.primary} shrink-0`} onClick={() => setModal({ type: 'form' })}><Plus size={17} /> Tambah</button>
+            </div>
+            {rows.length === 0 ? <Empty icon={PiggyBank}>Belum ada saldo awal.</Empty> : (
+              <ul className="divide-y divide-sky-50">
+                {rows.map((r) => (
+                  <li key={r.id} className="flex items-center gap-3 px-4 py-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate font-semibold text-slate-900">{r.name}</span>
+                    <span className="shrink-0 font-bold tabular-nums text-slate-900">{rupiah(r.amount)}</span>
+                    <span className="-mr-2 flex shrink-0">
+                      <button className={iconBtn} onClick={() => setModal({ type: 'form', item: r })} aria-label={`Ubah ${r.name}`}><Pencil size={16} /></button>
+                      <button className={iconBtn} onClick={() => setModal({ type: 'delete', item: r })} aria-label={`Hapus ${r.name}`}><Trash2 size={16} /></button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-        ))}
-      </div>
-      {modal?.type === 'form' && <CategoryForm category={modal.category} kind={modal.kind} onClose={close} onSaved={saved} />}
-      {modal?.type === 'delete' && <FormModal title="Hapus kategori?" submitLabel="Hapus" danger onClose={close} onSubmit={remove}><p className="text-sm">Kategori <b>{modal.category.name}</b> akan dihapus.</p></FormModal>}
+        )}
+      </QueryView>
+      {modal?.type === 'form' && <OpeningForm item={modal.item} onClose={close} onSaved={saved} />}
+      {modal?.type === 'delete' && <FormModal title="Hapus saldo awal?" submitLabel="Hapus" danger onClose={close} onSubmit={remove}><p className="text-sm"><b>{modal.item.name}</b> sebesar <b>{rupiah(modal.item.amount)}</b> akan dihapus, dan saldo di Dashboard berkurang sejumlah itu.</p></FormModal>}
     </>
   )
 }
 
-export default function AdminPage({ profile, categories, members, reloadBase, notify }) {
+export default function AdminPage({ profile, members, reloadBase, notify }) {
   const isSuper = profile.role === 'super_admin'
-  const [tab, setTab] = useState(isSuper ? 'users' : 'categories')
-  const onSaved = (msg) => { notify(msg); reloadBase() }
   return (
     <>
-      <PageHeader title="Panel Admin" sub={isSuper ? 'Kelola pengguna dan kategori' : 'Kelola kategori'} />
-      {isSuper && <div className="mb-4 max-w-sm"><Segmented label="Bagian" value={tab} onChange={setTab} options={[['users', 'Pengguna', Users], ['categories', 'Kategori', Tags]]} /></div>}
-      {isSuper && tab === 'users' ? <UsersTab members={members} profile={profile} onSaved={onSaved} /> : <CategoriesTab categories={categories} onSaved={onSaved} />}
+      <PageHeader title="Panel Admin" sub={isSuper ? 'Kelola saldo awal dan pengguna' : 'Kelola saldo awal'} />
+      <div className="space-y-4">
+        <OpeningCard notify={notify} />
+        {isSuper && <UsersCard members={members} profile={profile} onSaved={(msg) => { notify(msg); reloadBase() }} />}
+      </div>
     </>
   )
 }

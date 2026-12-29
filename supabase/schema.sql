@@ -5,7 +5,7 @@
 --
 -- Peran:
 --   super_admin : hanya 1 akun. Mendaftarkan & mengelola pengguna, melihat semua catatan.
---   admin       : mengelola kategori. TIDAK bisa melihat catatan pribadi orang lain.
+--   admin       : mengelola saldo awal. TIDAK bisa melihat catatan pribadi orang lain.
 --   user        : anggota keluarga biasa.
 -- Akun pertama yang dibuat otomatis menjadi super_admin.
 -- =============================================================================
@@ -84,6 +84,14 @@ create table if not exists public.transfers (
 );
 create index if not exists transfers_from_idx on public.transfers (from_wallet);
 create index if not exists transfers_to_idx on public.transfers (to_wallet);
+
+-- Saldo awal: uang yang sudah ada sebelum mulai mencatat. Menambah saldo, bukan uang masuk.
+create table if not exists public.opening_balances (
+  id bigint generated always as identity primary key,
+  name text not null check (length(trim(name)) between 1 and 50),
+  amount bigint not null check (amount between 1 and 999999999999),
+  created_at timestamptz not null default now()
+);
 
 create table if not exists public.tasks (
   id uuid primary key default gen_random_uuid(),
@@ -167,6 +175,13 @@ returns void language sql security definer set search_path = '' as $$
 $$;
 select public.ensure_first_wallet();
 
+-- Saldo awal dompet bersama (tahap 2) dipindah ke tabel opening_balances; total saldo tidak berubah.
+with moved as (
+  insert into public.opening_balances (name, amount)
+  select name, opening_balance from public.wallets where is_shared and opening_balance > 0 order by id
+)
+update public.wallets set opening_balance = 0 where is_shared and opening_balance > 0;
+
 -- Aturan dompet pada transaksi:
 --   * dompet harus bersama, atau milik pemilik transaksi;
 --   * transaksi di dompet bersama selalu bersama, supaya saldonya cocok bagi semua anggota.
@@ -241,7 +256,7 @@ $$;
 --   p_scope 'all'     : bersama + pribadi sendiri
 --           'shared'  : bersama saja
 --           'private' : pribadi sendiri saja
--- Saldo dihitung dari dompet, sedangkan masuk/keluar dari transaksi. Belanja bersama yang dibayar
+-- Saldo dihitung dari saldo awal + dompet, sedangkan masuk/keluar dari transaksi. Belanja bersama yang dibayar
 -- dari dompet pribadi anggota lain terhitung sebagai pengeluaran, tetapi tidak mengurangi saldo Anda.
 drop function if exists public.dashboard_summary(date, text, uuid); -- versi tahap 1
 create or replace function public.dashboard_summary(p_month date, p_scope text default 'all')
@@ -272,7 +287,8 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
           end
   )
   select jsonb_build_object(
-    'balance', (select coalesce(sum(balance), 0) from purses),
+    'balance', (select coalesce(sum(balance), 0) from purses)
+             + case when p_scope = 'private' then 0 else (select coalesce(sum(amount), 0) from public.opening_balances) end,
     'wallets', (
       select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'is_shared', is_shared, 'balance', balance)
                                 order by is_shared desc, id), '[]'::jsonb)
@@ -310,6 +326,7 @@ alter table public.transactions enable row level security;
 alter table public.tasks enable row level security;
 alter table public.wallets enable row level security;
 alter table public.transfers enable row level security;
+alter table public.opening_balances enable row level security;
 
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select to authenticated
@@ -332,6 +349,20 @@ create policy categories_update on public.categories for update to authenticated
   using ((select public.is_admin())) with check ((select public.is_admin()));
 drop policy if exists categories_delete on public.categories;
 create policy categories_delete on public.categories for delete to authenticated
+  using ((select public.is_admin()));
+
+-- Saldo awal: terlihat semua anggota (ikut dihitung di dashboard); dikelola admin & super admin.
+drop policy if exists opening_balances_select on public.opening_balances;
+create policy opening_balances_select on public.opening_balances for select to authenticated
+  using ((select public.is_active_user()));
+drop policy if exists opening_balances_insert on public.opening_balances;
+create policy opening_balances_insert on public.opening_balances for insert to authenticated
+  with check ((select public.is_admin()));
+drop policy if exists opening_balances_update on public.opening_balances;
+create policy opening_balances_update on public.opening_balances for update to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+drop policy if exists opening_balances_delete on public.opening_balances;
+create policy opening_balances_delete on public.opening_balances for delete to authenticated
   using ((select public.is_admin()));
 
 -- Transaksi: bersama terlihat semua anggota; diubah/dihapus hanya oleh pemilik atau super admin.
@@ -398,7 +429,7 @@ create policy tasks_delete on public.tasks for delete to authenticated
 -- HAK AKSES (eksplisit; user_id, peran, dan status tidak bisa diubah langsung)
 -- ---------------------------------------------------------------------------
 
-revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers from anon, authenticated;
+revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances from anon, authenticated;
 grant select, update (full_name) on public.profiles to authenticated;
 grant select, delete, insert (kind, name, is_active), update (name, is_active) on public.categories to authenticated;
 grant select, delete,
@@ -410,6 +441,7 @@ grant select, delete,
 grant select, delete, insert (name, kind, opening_balance, is_shared, is_active),
       update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
 grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
+grant select, delete, insert (name, amount), update (name, amount) on public.opening_balances to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"
 
 revoke execute on all functions in schema public from public, anon, authenticated;
