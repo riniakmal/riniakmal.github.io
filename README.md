@@ -12,6 +12,7 @@ Pencatatan uang masuk/keluar, dan catatan (checklist atau tulisan bebas) untuk k
 
 Semua transaksi dan catatan baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
 Transaksi hanya bisa diubah pemiliknya atau super admin; catatan boleh diisi, dicentang, dan diubah siapa saja, tetapi hanya dihapus pembuatnya atau super admin.
+Catatan yang disematkan tampil paling atas bagi semua anggota.
 
 ## Aktivitas
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlignLeft, Check, ListChecks, NotebookPen, Palette, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { AlignLeft, Check, ListChecks, NotebookPen, Palette, Pencil, Pin, Plus, Search, Trash2, X } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
 import { useLiveTables, useQuery } from '../lib/hooks.js'
 import { ClearableInput, Empty, Field, FormModal, Modal, Notice, PageHeader, QueryView, Segmented, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
@@ -242,6 +242,11 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
     setNote((n) => ({ ...n, color }))
     attempt(() => run(supabase.from('notes').update({ color }).eq('id', note.id).select('id').single()))
   }
+  const pin = () => {
+    const is_pinned = !note.is_pinned
+    setNote((n) => ({ ...n, is_pinned }))
+    attempt(() => run(supabase.from('notes').update({ is_pinned }).eq('id', note.id).select('id').single()))
+  }
   const textError = (e) => setError(`Tulisan belum tersimpan. ${errMsg(e)}`)
   // Popup baru ditutup setelah tulisan benar-benar tersimpan.
   const leave = async (then) => {
@@ -258,7 +263,8 @@ function NoteModal({ note, canDelete, setNote, track, reload, onClose, onDelete 
       )}
       {picking && <div className="mt-5"><ColorPicker value={note.color} onChange={recolor} /></div>}
       <div className="mt-5 flex min-h-9 items-center gap-2 border-t border-sky-100 pt-4">
-        <span className="min-w-0 flex-1 truncate text-xs text-slate-500">Dibuat {note.profiles?.full_name}{note.kind === 'text' && ` • ${body.dirty ? 'Menyimpan…' : 'Tersimpan'}`}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{note.kind === 'text' && `${body.dirty ? 'Menyimpan…' : 'Tersimpan'} • `}Dibuat {note.profiles?.full_name}</span>
+        <button className={`${iconBtn} ${note.is_pinned ? 'bg-sky-100 text-sky-800' : ''}`} onClick={pin} aria-pressed={!!note.is_pinned} aria-label="Sematkan catatan" title={note.is_pinned ? 'Lepas sematan' : 'Sematkan di atas'}><Pin size={17} fill={note.is_pinned ? 'currentColor' : 'none'} /></button>
         <button className={`${iconBtn} ${picking ? 'bg-sky-100 text-sky-800' : ''}`} onClick={() => setPicking(!picking)} aria-expanded={picking} aria-label="Warna kartu" title="Warna kartu"><Palette size={17} /></button>
         {canDelete && <button className={iconBtn} onClick={() => leave(onDelete)} aria-label="Hapus catatan" title="Hapus catatan"><Trash2 size={16} /></button>}
         <button className={`${btn.primary} shrink-0`} onClick={close}>Selesai</button>
@@ -291,7 +297,10 @@ function NoteCard({ note, words, onOpen }) {
   const body = lines.slice(Math.max(0, lines.findIndex((l) => hasAny(l, words)))).join('\n')
   return (
     <button onClick={onOpen} className={`${card} ${COLORS[note.color].slice(1).join(' ')} flex h-full w-full flex-col p-4 text-left transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500`}>
-      <span className="block w-full break-words font-semibold text-slate-900"><Mark text={note.title} words={words} /></span>
+      <span className="flex w-full items-start gap-2 font-semibold text-slate-900">
+        <span className="min-w-0 flex-1 break-words"><Mark text={note.title} words={words} /></span>
+        {note.is_pinned && <Pin size={16} fill="currentColor" role="img" aria-label="Disematkan" className="mt-1 shrink-0 text-sky-700" />}
+      </span>
       {note.kind === 'text' && (body
         ? <span className="mt-2 line-clamp-5 w-full whitespace-pre-line break-words text-sm text-slate-600"><Mark text={body} words={words} /></span>
         : <span className="mt-3 block text-xs font-medium text-sky-900">Masih kosong</span>)}
@@ -315,7 +324,7 @@ export default function NotesPage({ profile, notify }) {
   const [search, setSearch] = useState('')
   const words = search.toLowerCase().split(/\s+/).filter(Boolean)
   const query = useQuery(async () => {
-    const notes = await run(supabase.from('notes').select('id,user_id,title,kind,body,color,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
+    const notes = await run(supabase.from('notes').select('*,profiles(full_name),note_items(id,text,is_done)').order('created_at', { ascending: false }))
     return notes.map((n) => ({ ...n, note_items: n.note_items.sort((a, b) => a.id - b.id) }))
   }, [])
 
@@ -351,7 +360,8 @@ export default function NotesPage({ profile, notify }) {
       <QueryView query={query}>
         {(notes) => {
           if (notes.length === 0) return <div className={card}><Empty icon={NotebookPen}>Belum ada catatan.</Empty></div>
-          const shown = notes.filter((n) => matches(n, words))
+          // Yang disematkan di atas; di dalam tiap kelompok tetap terbaru dulu.
+          const shown = notes.filter((n) => matches(n, words)).sort((a, b) => !!b.is_pinned - !!a.is_pinned)
           return (
             <>
               <div className="relative mb-4 flex sm:max-w-sm">
