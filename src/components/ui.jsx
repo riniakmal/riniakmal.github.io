@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CircleCheck, Eye, EyeOff, LoaderCircle, Lock, TriangleAlert, Users, X } from 'lucide-react'
+import { CircleCheck, Eye, EyeOff, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
 import { errMsg } from '../lib/supabase.js'
 import { digits } from '../lib/format.js'
 
@@ -59,16 +59,6 @@ export function Segmented({ value, onChange, options, label }) {
           {Icon && <Icon size={15} />} {text}
         </button>
       ))}
-    </div>
-  )
-}
-
-export function SharedPicker({ value, onChange }) {
-  return (
-    <div>
-      <span className="mb-1.5 block text-sm font-medium text-slate-700">Siapa yang bisa melihat?</span>
-      <Segmented label="Siapa yang bisa melihat" value={value} onChange={onChange} options={[[true, 'Bersama', Users], [false, 'Pribadi', Lock]]} />
-      <span className="mt-1 block text-xs text-slate-500">{value ? 'Terlihat oleh semua anggota keluarga.' : 'Hanya terlihat oleh Anda dan super admin.'}</span>
     </div>
   )
 }

@@ -39,7 +39,7 @@ export default function DashboardPage({ profile, categories, wallets, notify }) 
         .gte('tx_date', month).lte('tx_date', monthEnd(month))
         .order('tx_date', { ascending: false }).order('created_at', { ascending: false }).limit(5)),
       run(applyScope(supabase.from('tasks').select('id,title,due_date'), 'all', profile.id)
-        .eq('is_done', false).order('due_date', { nullsFirst: false }).order('priority').limit(5)),
+        .eq('is_done', false).order('due_date', { nullsFirst: false }).order('created_at').limit(5)),
     ])
     return { summary, recent, tasks }
   }, [month, profile.id])

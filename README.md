@@ -10,8 +10,8 @@ Pencatatan uang masuk/keluar, dan checklist tugas untuk keluarga. React + Vite +
 | **Admin** | Mengelola saldo awal. Tidak bisa melihat catatan pribadi orang lain |
 | **Anggota** | Mencatat transaksi dan tugas |
 
-Tiap transaksi dan tugas bersifat **Bersama** (terlihat semua anggota) atau **Pribadi** (hanya pemilik dan super admin).
-Transaksi bersama hanya bisa diubah pemiliknya atau super admin; tugas bersama boleh dicentang dan diubah siapa saja.
+Semua transaksi dan tugas baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
+Transaksi hanya bisa diubah pemiliknya atau super admin; tugas boleh dicentang dan diubah siapa saja.
 
 ## Transaksi dan saldo
 
