@@ -22,7 +22,6 @@ export default function LoginPage() {
         <div className="mb-6 text-center">
           <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-sky-600 shadow-sm"><Wallet size={32} /></span>
           <h1 className="mt-4 text-2xl font-bold text-sky-950">Catatan Keuangan</h1>
-          <p className="mt-1 text-sm text-sky-900">Keuangan dan tugas keluarga di satu tempat</p>
         </div>
         <form onSubmit={submit} className={`${card} space-y-4 p-6`}>
           <Field label="Email"><input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nama@email.com" className={inputCls} /></Field>
