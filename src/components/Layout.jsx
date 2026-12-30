@@ -11,11 +11,12 @@ export function Logo({ className, size }) {
   const { logo } = useSettings()
   return logo ? <img src={assetUrl(logo)} alt="" className={`shrink-0 object-cover ${className}`} /> : <span className={`inline-flex shrink-0 items-center justify-center bg-sky-300 text-sky-950 ${className}`}><Wallet size={size} /></span>
 }
+/** Ikon dan nama aplikasi; ditekan = kembali ke Dashboard paling atas. */
 const Brand = () => (
-  <div className="flex min-w-0 items-center gap-2.5">
+  <a href="#/dashboard" onClick={() => window.scrollTo(0, 0)} title="Ke Dashboard" className="flex min-w-0 items-center gap-2.5 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
     <Logo className="h-10 w-10 rounded-xl" size={21} />
     <span className="min-w-0 break-words font-bold leading-tight text-sky-950">{useSettings().app_name}</span>
-  </div>
+  </a>
 )
 
 export default function Layout({ route, profile, children }) {
@@ -50,7 +51,7 @@ export default function Layout({ route, profile, children }) {
         <button onClick={logout} className={iconBtn} aria-label="Keluar"><LogOut size={18} /></button>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 lg:px-8 lg:pb-10 lg:pt-8">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 lg:px-8 lg:pb-10 lg:pt-8">{children}</main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-sky-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
         {main.map(([k, label, Icon]) => (
