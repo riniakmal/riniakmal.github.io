@@ -40,7 +40,7 @@ export default function DashboardPage({ profile }) {
       <nav aria-label="Menu utama" className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-6">
         {HOME_MENU.map(([key, label], i) => (
           <a key={key} href={`#/${key}`} className="menu-3d group flex flex-col items-center gap-2 rounded-3xl focus:outline-none" style={{ '--i': i }}>
-            <span className="flex aspect-square w-full max-w-28 items-center justify-center rounded-3xl border border-pink-200 bg-pink-100 shadow-sm shadow-pink-200 transition group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-sky-500 group-active:scale-95">
+            <span className="flex aspect-square w-full max-w-28 items-center justify-center rounded-3xl border border-pink-100 bg-pink-50 shadow-sm shadow-pink-100 transition group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-sky-500 group-active:scale-95">
               <img src={menuIcon(icons, key)} alt="" width="64" height="64" draggable="false" className="h-3/5 w-3/5 object-contain" />
             </span>
             <span className="text-center text-xs font-semibold text-sky-950 sm:text-sm">{label}</span>
