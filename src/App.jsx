@@ -9,6 +9,7 @@ import Layout from './components/Layout.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import EntriesPage from './pages/EntriesPage.jsx'
+import SavingsPage from './pages/SavingsPage.jsx'
 import TargetsPage from './pages/TargetsPage.jsx'
 import NotesPage from './pages/NotesPage.jsx'
 import AdminPage from './pages/AdminPage.jsx'
@@ -19,7 +20,7 @@ import AccountPage from './pages/AccountPage.jsx'
 const Center = ({ children }) => <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-4 p-4 text-sky-700">{children}</div>
 
 const PAGES = {
-  dashboard: [DashboardPage], pemasukan: [EntriesPage, { kind: 'in' }], pengeluaran: [EntriesPage, { kind: 'out' }], tabungan: [EntriesPage, { kind: 'savings' }], 'bulan-depan': [EntriesPage, { kind: 'next' }],
+  dashboard: [DashboardPage], pemasukan: [EntriesPage, { kind: 'in' }], pengeluaran: [EntriesPage, { kind: 'out' }], tabungan: [SavingsPage], 'bulan-depan': [EntriesPage, { kind: 'next' }],
   target: [TargetsPage], catatan: [NotesPage], admin: [AdminPage], arsip: [ArchivePage], aktivitas: [ActivityPage], akun: [AccountPage],
 }
 

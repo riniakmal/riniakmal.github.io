@@ -13,6 +13,7 @@ Pencatatan pemasukan, pengeluaran, tabungan, target, dan catatan untuk keluarga.
 ## Isian uang
 
 - **Saldo** = Pemasukan - Pengeluaran. Tabungan, Bulan Depan, dan Target hanya pencatatan.
+- **Tabungan** dibagi per jenis (mis. Uang, Emas). Jenis bersatuan gram juga mencatat beratnya. Jenis hanya bisa dihapus bila kosong.
 - **Bulan Depan**: pemasukan yang baru dipakai bulan depan. Otomatis menjadi Pemasukan saat Tutup Bulan.
 - **Tutup Bulan** (menu Admin): mengosongkan Pemasukan dan Pengeluaran, menyalin Bulan Depan ke Pemasukan, lalu mengosongkan Bulan Depan. Semua berhasil atau semua batal.
 - Data yang dikosongkan masuk **Arsip** per bulan, lengkap dengan sisa saldonya, dan hanya bisa dilihat dan dihapus super admin.

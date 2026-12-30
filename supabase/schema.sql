@@ -75,6 +75,29 @@ create index if not exists entries_archive_idx on public.entries (archive_id, ki
 create index if not exists entries_moved_idx on public.entries (moved_to) where moved_to is not null;
 create index if not exists entries_user_idx on public.entries (user_id);
 
+-- Jenis tabungan. unit 'gram' (mis. emas): tiap isian juga mencatat beratnya. Dua jenis awal hanya dibuat sekali.
+do $$
+begin
+  if to_regclass('public.savings_types') is null then
+    create table public.savings_types (
+      id bigint generated always as identity primary key,
+      name text not null check (length(trim(name)) between 1 and 30),
+      unit text not null default 'rupiah' check (unit in ('rupiah', 'gram')),
+      created_at timestamptz not null default now()
+    );
+    create unique index savings_types_name_idx on public.savings_types (lower(trim(name)));
+    insert into public.savings_types (name, unit) values ('Tabungan Uang', 'rupiah'), ('Tabungan Emas', 'gram');
+  end if;
+end
+$$;
+alter table public.entries add column if not exists savings_type_id bigint references public.savings_types (id) on delete restrict;
+alter table public.entries add column if not exists grams numeric(10, 3) check (grams > 0);
+-- Tabungan yang dicatat sebelum ada jenis masuk ke jenis uang pertama.
+update public.entries set savings_type_id = (select min(id) from public.savings_types where unit = 'rupiah') where kind = 'savings' and savings_type_id is null;
+alter table public.entries drop constraint if exists entries_savings_check;
+alter table public.entries add constraint entries_savings_check check ((kind = 'savings') = (savings_type_id is not null) and (kind = 'savings' or grams is null));
+create index if not exists entries_savings_idx on public.entries (savings_type_id, id) where savings_type_id is not null;
+
 -- Target: hanya pencatatan, tidak memengaruhi saldo.
 create table if not exists public.targets (
   id bigint generated always as identity primary key,
@@ -224,6 +247,30 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
   from public.entries where archive_id is null
 $$;
 
+-- Jenis tabungan beserta jumlahnya.
+create or replace function public.savings_list()
+returns table (id bigint, name text, unit text, amount bigint, grams numeric, entries bigint) language sql stable security invoker set search_path = '' as $$
+  select t.id, t.name, t.unit, coalesce(sum(e.amount), 0)::bigint, coalesce(sum(e.grams), 0), count(e.id)
+  from public.savings_types t left join public.entries e on e.savings_type_id = t.id
+  group by t.id order by t.id
+$$;
+
+-- Berat wajib untuk jenis bersatuan gram, dan diabaikan untuk jenis rupiah.
+create or replace function public.check_grams()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if (select unit from public.savings_types where id = new.savings_type_id) = 'gram' then
+    if new.grams is null then raise exception 'Berat (gram) wajib diisi.'; end if;
+  else
+    new.grams := null;
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists entries_grams on public.entries;
+create trigger entries_grams before insert or update on public.entries
+  for each row when (new.kind = 'savings') execute function public.check_grams();
+
 -- Daftar arsip beserta jumlahnya; sisa saldo = in - out.
 create or replace function public.archive_list()
 returns table (id bigint, period date, "in" bigint, "out" bigint) language sql stable security invoker set search_path = '' as $$
@@ -275,6 +322,11 @@ create or replace function public.log_area(p_kind text)
 returns text language sql immutable set search_path = '' as $$
   select case p_kind when 'in' then 'pemasukan' when 'out' then 'pengeluaran' when 'savings' then 'tabungan' else 'bulan_depan' end
 $$;
+create or replace function public.log_grams(p_grams numeric)
+returns text language sql immutable set search_path = '' as $$
+  select replace(trim_scale(p_grams)::text, '.', ',') || ' gram'
+$$;
+
 create or replace function public.log_entries()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
@@ -282,6 +334,7 @@ declare
   v_label text := replace(public.log_area(r.kind), '_', ' ');
   v_owner text;
   v_detail text;
+  v_type text := (select name from public.savings_types where id = r.savings_type_id);
 begin
   -- Tutup bulan, clear all, dan pemindahan dicatat satu baris oleh fungsinya, bukan per isian.
   if current_setting('app.bulk', true) = '1' then return null; end if;
@@ -291,15 +344,16 @@ begin
   if tg_op = 'UPDATE' then
     v_detail := concat_ws('; ',
       public.log_diff('nominal', public.log_rupiah(old.amount), public.log_rupiah(new.amount)),
+      public.log_diff('berat', public.log_grams(old.grams), public.log_grams(new.grams)),
       public.log_diff('keterangan', '"' || old.note || '"', '"' || new.note || '"'),
       public.log_diff('tanggal', to_char(old.entry_date, 'DD-MM-YYYY'), to_char(new.entry_date, 'DD-MM-YYYY')));
     if v_detail <> '' then
-      perform public.log_activity(public.log_area(r.kind), 'update', r.id::text, 'Mengubah ' || v_label || ' "' || r.note || '"', concat_ws('; ', v_detail, v_owner));
+      perform public.log_activity(public.log_area(r.kind), 'update', r.id::text, 'Mengubah ' || v_label || ' "' || r.note || '"', concat_ws('; ', v_detail, v_type, v_owner));
     end if;
   else
     perform public.log_activity(public.log_area(r.kind), lower(tg_op), r.id::text,
       case tg_op when 'INSERT' then 'Menambah ' else 'Menghapus ' end || v_label || ' "' || r.note || '"',
-      concat_ws('; ', public.log_rupiah(r.amount), 'tanggal ' || to_char(r.entry_date, 'DD-MM-YYYY'), v_owner));
+      concat_ws('; ', v_type, public.log_grams(r.grams), public.log_rupiah(r.amount), 'tanggal ' || to_char(r.entry_date, 'DD-MM-YYYY'), v_owner));
   end if;
   return null;
 end
@@ -307,6 +361,23 @@ $$;
 drop trigger if exists entries_log on public.entries;
 create trigger entries_log after insert or update or delete on public.entries
   for each row execute function public.log_entries();
+
+create or replace function public.log_savings_types()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    perform public.log_activity('tabungan', 'insert', new.id::text, 'Menambah jenis tabungan "' || new.name || '"', 'satuan ' || new.unit);
+  elsif tg_op = 'DELETE' then
+    perform public.log_activity('tabungan', 'delete', old.id::text, 'Menghapus jenis tabungan "' || old.name || '"', '');
+  elsif old.name <> new.name then
+    perform public.log_activity('tabungan', 'update', new.id::text, 'Mengubah jenis tabungan "' || new.name || '"', public.log_diff('nama', '"' || old.name || '"', '"' || new.name || '"'));
+  end if;
+  return null;
+end
+$$;
+drop trigger if exists savings_types_log on public.savings_types;
+create trigger savings_types_log after insert or update or delete on public.savings_types
+  for each row execute function public.log_savings_types();
 
 create or replace function public.log_targets()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -646,6 +717,7 @@ $$;
 alter table public.profiles enable row level security;
 alter table public.archives enable row level security;
 alter table public.entries enable row level security;
+alter table public.savings_types enable row level security;
 alter table public.targets enable row level security;
 alter table public.target_funds enable row level security;
 alter table public.app_settings enable row level security;
@@ -693,6 +765,12 @@ create policy entries_delete on public.entries for delete to authenticated
          and ((select public.is_admin()) or (kind in ('in', 'out') and user_id = (select auth.uid()) and (select public.is_active_user()))));
 
 -- Target: terlihat semua anggota, dikelola admin.
+drop policy if exists savings_types_select on public.savings_types;
+create policy savings_types_select on public.savings_types for select to authenticated using ((select public.is_active_user()));
+drop policy if exists savings_types_write on public.savings_types;
+create policy savings_types_write on public.savings_types for all to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+
 drop policy if exists targets_select on public.targets;
 create policy targets_select on public.targets for select to authenticated using ((select public.is_active_user()));
 drop policy if exists targets_write on public.targets;
@@ -733,12 +811,13 @@ create policy note_items_all on public.note_items for all to authenticated
 -- HAK AKSES (eksplisit; pemilik, peran, status, dan arsip tidak bisa diubah langsung)
 -- ---------------------------------------------------------------------------
 
-revoke all on public.profiles, public.archives, public.entries, public.targets, public.target_funds, public.app_settings,
+revoke all on public.profiles, public.archives, public.entries, public.savings_types, public.targets, public.target_funds, public.app_settings,
   public.notes, public.note_items, public.activity_logs from anon, authenticated;
 grant select, delete on public.activity_logs to authenticated; -- RLS membatasi ke super admin
 grant select, update (full_name) on public.profiles to authenticated;
 grant select on public.archives to authenticated; -- RLS membatasi ke super admin
-grant select, delete, insert (kind, entry_date, note, amount), update (entry_date, note, amount) on public.entries to authenticated;
+grant select, delete, insert (kind, entry_date, note, amount, savings_type_id, grams), update (entry_date, note, amount, grams) on public.entries to authenticated;
+grant select, delete, insert (name, unit), update (name) on public.savings_types to authenticated;
 grant select, delete, insert (name, price), update (name, price) on public.targets to authenticated;
 grant select, delete, insert (target_id, amount, fund_date) on public.target_funds to authenticated;
 grant select (app_name, logo) on public.app_settings to anon;
@@ -749,7 +828,7 @@ grant select, update on public.profiles to service_role; -- dipakai fungsi "kelo
 
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function public.is_active_user(), public.is_admin(), public.is_super_admin(), public.super_set_user(uuid, text, text, boolean),
-  public.totals(), public.archive_list(), public.move_next(), public.clear_entries(text), public.close_month(date), public.delete_archive(bigint) to authenticated;
+  public.totals(), public.savings_list(), public.archive_list(), public.move_next(), public.clear_entries(text), public.close_month(date), public.delete_archive(bigint) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- BERKAS (Supabase Storage)

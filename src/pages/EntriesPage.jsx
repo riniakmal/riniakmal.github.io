@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FileSpreadsheet, Plus } from 'lucide-react'
 import { errMsg, fetchAll, likePattern, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
-import { formatDate, rupiah } from '../lib/format.js'
+import { formatDate, gram, rupiah } from '../lib/format.js'
 import { isAdmin } from '../lib/menu.js'
 import { exportEntries } from '../lib/exportExcel.js'
 import { FormModal, PageHeader, Pager, QueryView, Spinner, btn, card } from '../components/ui.jsx'
@@ -12,13 +12,14 @@ import { DEFAULT_SORT, ENTRY_SELECT, EntryForm, EntryTable, sortEntries } from '
 const KINDS = {
   in: { title: 'Pemasukan' },
   out: { title: 'Pengeluaran' },
-  savings: { title: 'Tabungan', sub: 'Hanya pencatatan, tidak dihitung dalam Saldo' },
   next: { title: 'Bulan Depan', sub: 'Belum dihitung dalam Saldo. Otomatis menjadi Pemasukan saat Tutup Bulan.' },
 }
 const SIZE_KEY = 'catatan-keuangan.baris'
 
-export default function EntriesPage({ kind, profile, notify }) {
-  const { title, sub } = KINDS[kind]
+/** `type`: satu jenis tabungan dari savings_list; `onChange` dipanggil setelah isinya berubah, `actions` = tombol di samping judul. */
+export default function EntriesPage({ kind, type, actions, onChange, profile, notify }) {
+  const { title, sub } = type ? { title: type.name } : KINDS[kind]
+  const withGram = type?.unit === 'gram'
   const admin = isAdmin(profile.role)
   const canAdd = admin || kind === 'in' || kind === 'out'
   const [search, setSearch] = useState('')
@@ -37,7 +38,8 @@ export default function EntriesPage({ kind, profile, notify }) {
   }, [search, term])
 
   const filtered = (columns, options) => {
-    const q = supabase.from('entries').select(columns, options).eq('kind', kind).is('archive_id', null)
+    let q = supabase.from('entries').select(columns, options).eq('kind', kind).is('archive_id', null)
+    if (type) q = q.eq('savings_type_id', type.id)
     return term ? q.ilike('note', likePattern(term)) : q
   }
   const loadPage = async (wanted) => {
@@ -48,25 +50,28 @@ export default function EntriesPage({ kind, profile, notify }) {
     return list?.rows.length || p === 0 ? { ...(list ?? { rows: [], count: 0 }), page: p } : loadPage(null)
   }
   const query = useQuery(async () => {
-    const [list, totals] = await Promise.all([loadPage(page), run(supabase.rpc('totals'))])
-    return { ...list, totals }
+    const [list, totals] = await Promise.all([loadPage(page), type ? null : run(supabase.rpc('totals'))])
+    return { ...list, total: totals?.[kind] }
   }, [kind, term, page, size, sort])
 
   const close = () => setModal(null)
   const add = async (value) => {
-    await run(supabase.from('entries').insert({ kind, ...value }))
+    await run(supabase.from('entries').insert({ kind, ...(type && { savings_type_id: type.id }), ...value }))
+    onChange?.()
     notify(`${title} ditambahkan.`)
     // Tampilkan baris yang baru: urutan awal, halaman terakhir, tanpa pencarian.
     setSearch(''); setTerm(''); setSort(DEFAULT_SORT); setPage(null)
     if (page === null && !term && sort === DEFAULT_SORT) await query.reload()
   }
-  const update = async (row, { entry_date, note, amount }) => {
-    await run(supabase.from('entries').update({ entry_date, note, amount }).eq('id', row.id).select('id').single())
+  const update = async (row, value) => {
+    await run(supabase.from('entries').update(value).eq('id', row.id).select('id').single())
+    onChange?.()
     notify('Perubahan disimpan.')
     await query.reload()
   }
   const remove = async () => {
     await run(supabase.from('entries').delete().eq('id', modal.row.id).select('id').single())
+    onChange?.()
     close()
     notify('Data dihapus.')
     query.reload()
@@ -76,18 +81,19 @@ export default function EntriesPage({ kind, profile, notify }) {
     setExporting(true)
     try {
       const rows = await fetchAll(() => filtered(ENTRY_SELECT).order('id'))
-      await exportEntries(title.toLowerCase().replace(' ', '_'), [{ title, rows }])
+      await exportEntries(title.toLowerCase().replace(/[^a-z0-9]+/g, '_'), [{ title, rows, withGram }])
       notify(`${rows.length} data diexport ke Excel.`)
     } catch (e) { notify(`Export gagal. ${errMsg(e)}`, 'error') } finally { setExporting(false) }
   }
 
-  const totals = query.data?.totals
+  const total = type ? type.amount : query.data?.total
   return (
     <>
-      <PageHeader title={title} sub={sub} back />
+      <PageHeader title={title} sub={sub} back={type ? 'tabungan' : true}>{actions}</PageHeader>
       <div className={`${card} mb-4 p-4`}>
         <p className="text-sm text-slate-600">Jumlah {title}</p>
-        <p className="mt-0.5 break-words text-2xl font-bold text-slate-900">{totals ? rupiah(totals[kind]) : '…'}</p>
+        <p className="mt-0.5 break-words text-2xl font-bold text-slate-900">{withGram ? gram(type.grams) : total === undefined ? '…' : rupiah(total)}</p>
+        {withGram && <p className="text-sm text-slate-600">Modal {rupiah(total)}</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           {canAdd && <button className={btn.primary} onClick={() => setModal({ type: 'add' })}><Plus size={17} /> Tambah {title}</button>}
           <button className={btn.secondary} onClick={exportExcel} disabled={exporting || !query.data?.count}>{exporting ? <Spinner size={17} /> : <FileSpreadsheet size={17} />} Export Excel</button>
@@ -98,7 +104,7 @@ export default function EntriesPage({ kind, profile, notify }) {
       <QueryView query={query}>
         {(data) => (
           <div ref={top} className={`${card} scroll-mt-20 overflow-hidden lg:scroll-mt-4`}>
-            <EntryTable rows={data.rows} start={data.page * size} sort={sort} onSort={(s) => { setSort(s); setPage(s === DEFAULT_SORT ? null : 0) }}
+            <EntryTable withGram={withGram} rows={data.rows} start={data.page * size} sort={sort} onSort={(s) => { setSort(s); setPage(s === DEFAULT_SORT ? null : 0) }}
               canEdit={(r) => !r.moved_to && (admin || (canAdd && r.user_id === profile.id))}
               onAdd={canAdd ? add : undefined} onUpdate={update} onDelete={(row) => setModal({ type: 'delete', row })} />
             {data.count === 0 && <p className="px-4 py-6 text-center text-sm text-slate-500">{term ? 'Tidak ada data yang cocok.' : 'Belum ada data.'}</p>}
@@ -109,7 +115,7 @@ export default function EntriesPage({ kind, profile, notify }) {
         )}
       </QueryView>
 
-      {modal?.type === 'add' && <EntryForm title={`Tambah ${title}`} onClose={close} onSave={async (v) => { await add(v); close() }} />}
+      {modal?.type === 'add' && <EntryForm title={`Tambah ${title}`} withGram={withGram} onClose={close} onSave={async (v) => { await add(v); close() }} />}
       {modal?.type === 'delete' && (
         <FormModal title="Hapus data?" submitLabel="Hapus" danger onClose={close} onSubmit={remove}>
           <p className="text-sm"><b>{modal.row.note}</b> sebesar <b>{rupiah(modal.row.amount)}</b> ({formatDate(modal.row.entry_date)}) akan dihapus permanen.</p>

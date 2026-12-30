@@ -3,6 +3,9 @@ const compactFmt = new Intl.NumberFormat('id-ID', { notation: 'compact', maximum
 
 export const rupiah = (n) => `${n < 0 ? '-' : ''}Rp ${rupiahFmt.format(Math.abs(n))}`
 export const compact = (n) => compactFmt.format(n)
+const gramFmt = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3, useGrouping: false })
+export const gramDigits = (n) => (n ? gramFmt.format(n) : '')
+export const gram = (n) => `${gramFmt.format(n)} gram`
 export const digits = (n) => (n ? rupiahFmt.format(n) : '')
 
 const pad = (n) => String(n).padStart(2, '0')
