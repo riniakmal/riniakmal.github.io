@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { CircleCheck, Download } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { CircleCheck, Download, LogOut } from 'lucide-react'
 import { useInstall } from '../lib/install.js'
 import { errMsg, run, supabase } from '../lib/supabase.js'
-import { ROLE_LABEL } from '../components/Layout.jsx'
+import { ROLE_LABEL } from '../lib/menu.js'
+import { logout } from '../lib/settings.js'
 import { Field, Notice, PageHeader, PasswordInput, Spinner, btn, card, inputCls } from '../components/ui.jsx'
 
 function Section({ title, submitLabel, onSubmit, children }) {
@@ -50,7 +51,14 @@ function InstallCard() {
   )
 }
 
-export default function AccountPage({ profile, reloadBase, notify }) {
+/** `part` 'sandi': langsung ke isian kata sandi. */
+export default function AccountPage({ profile, part, reloadBase, notify }) {
+  const password = useRef(null)
+  useEffect(() => {
+    if (part !== 'sandi') return
+    password.current?.scrollIntoView()
+    password.current?.querySelector('input')?.focus({ preventScroll: true })
+  }, [part])
   const [name, setName] = useState(profile.full_name)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -75,15 +83,18 @@ export default function AccountPage({ profile, reloadBase, notify }) {
     <>
       <PageHeader title="Akun" sub={`${profile.email} • ${ROLE_LABEL[profile.role]}`} />
       <div className="grid gap-4 md:grid-cols-2">
-        <InstallCard />
         <Section title="Profil" submitLabel="Simpan nama" onSubmit={saveName}>
           <Field label="Nama"><input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} className={inputCls} /></Field>
         </Section>
+        <div ref={password} className="scroll-mt-20">
         <Section title="Ganti kata sandi" submitLabel="Ganti kata sandi" onSubmit={savePassword}>
           <Field label="Kata sandi saat ini"><PasswordInput value={current} onChange={setCurrent} minLength={1} autoComplete="current-password" /></Field>
           <Field label="Kata sandi baru" hint="Minimal 8 karakter."><PasswordInput value={next} onChange={setNext} autoComplete="new-password" /></Field>
           <Field label="Ulangi kata sandi baru"><PasswordInput value={again} onChange={setAgain} autoComplete="new-password" /></Field>
         </Section>
+        </div>
+        <InstallCard />
+        <button onClick={logout} className={`${btn.secondary} !border-red-200 !text-red-700 hover:!bg-red-50 md:col-span-2 md:justify-self-start`}><LogOut size={17} /> Keluar</button>
       </div>
     </>
   )

@@ -72,6 +72,10 @@ export async function photoUrls(paths) {
   try { localStorage.setItem(LINKS, JSON.stringify(known)) } catch { /* abaikan */ }
   return paths.filter((p) => known[p]).map((p) => ({ path: p, url: known[p].url }))
 }
-export const forgetPhotos = () => { try { localStorage.removeItem(LINKS) } catch { /* abaikan */ } }
+/** Keluar dari perangkat ini saja; alamat foto yang tersimpan ikut dihapus. */
+export function logout() {
+  try { localStorage.removeItem(LINKS) } catch { /* abaikan */ }
+  return supabase.auth.signOut({ scope: 'local' })
+}
 
 applyToPage(current)

@@ -3,10 +3,10 @@ import { Archive, CalendarCheck, ChevronRight, Crop, ImagePlus, KeyRound, Pencil
 import { errMsg, manageUser, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { addMonths, monthLabel, monthStart, rupiah } from '../lib/format.js'
-import { HOME_MENU, menuIcon } from '../lib/menu.js'
+import { HOME_MENU, ROLE_LABEL, menuIcon } from '../lib/menu.js'
 import { DEFAULT_NAME, discard, photoUrls, saveIdentity, saveSettings, upload, useSettings } from '../lib/settings.js'
 import { readPhoto, shrinkIcon, shrinkLogo } from '../lib/images.js'
-import { Logo, ROLE_LABEL } from '../components/Layout.jsx'
+import { Logo } from '../components/Layout.jsx'
 import { PhotoCrop } from '../components/PhotoCrop.jsx'
 import { ActiveField, Field, FormModal, Notice, PageHeader, PasswordInput, Spinner, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 

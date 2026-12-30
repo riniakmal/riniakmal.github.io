@@ -1,10 +1,8 @@
 import { LogOut, Wallet } from 'lucide-react'
-import { supabase } from '../lib/supabase.js'
-import { HOME_MENU, MAIN_MENU, canOpen } from '../lib/menu.js'
-import { assetUrl, forgetPhotos, useSettings } from '../lib/settings.js'
+import { HOME_MENU, MAIN_MENU, ROLE_LABEL, canOpen } from '../lib/menu.js'
+import { assetUrl, logout, useSettings } from '../lib/settings.js'
+import { AccountMenu } from './AccountMenu.jsx'
 import { iconBtn } from './ui.jsx'
-
-export const ROLE_LABEL = { user: 'Anggota', admin: 'Admin', super_admin: 'Super Admin' }
 
 /** Ikon aplikasi dari pengaturan, atau dompet bila belum diganti. */
 export function Logo({ className, size }) {
@@ -24,7 +22,6 @@ export default function Layout({ route, profile, children }) {
   const side = [main[0], ...HOME_MENU, ...main.slice(1)]
   // Di HP, halaman di luar menu bawah ditandai sebagai bagian dari Dashboard (atau Admin untuk Arsip).
   const tab = main.some(([k]) => k === route) ? route : route === 'arsip' ? 'admin' : 'dashboard'
-  const logout = () => { forgetPhotos(); supabase.auth.signOut({ scope: 'local' }) }
   return (
     <div className="min-h-dvh lg:pl-60">
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-sky-200 bg-sky-100 p-4 lg:flex">
@@ -48,7 +45,7 @@ export default function Layout({ route, profile, children }) {
 
       <header className="sticky top-0 z-20 flex items-center justify-between border-b border-sky-200 bg-sky-100 px-4 py-2.5 lg:hidden">
         <Brand />
-        <button onClick={logout} className={iconBtn} aria-label="Keluar"><LogOut size={18} /></button>
+        <AccountMenu profile={profile} />
       </header>
 
       <main className="mx-auto max-w-6xl px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 lg:px-8 lg:pb-10 lg:pt-8">{children}</main>

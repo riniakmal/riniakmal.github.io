@@ -17,6 +17,7 @@ export const MAIN_MENU = [
   ['aktivitas', 'Aktivitas', History],
   ['akun', 'Akun', UserRound],
 ]
+export const ROLE_LABEL = { user: 'Anggota', admin: 'Admin', super_admin: 'Super Admin' }
 export const isAdmin = (role) => role !== 'user'
 /** Admin untuk admin & super admin; Aktivitas dan Arsip khusus super admin. */
 export const canOpen = (route, role) => (['aktivitas', 'arsip'].includes(route) ? role === 'super_admin' : route !== 'admin' || isAdmin(role))

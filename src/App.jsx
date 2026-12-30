@@ -24,7 +24,7 @@ const PAGES = {
 }
 
 function SignedIn({ userId }) {
-  const route = useRoute()
+  const [route, part] = useRoute().split('/') // mis. akun/sandi
   const [toast, setToast] = useState(null)
   const notify = useCallback((text, tone) => setToast({ text, tone }), [])
   const closeToast = useCallback(() => setToast(null), [])
@@ -58,7 +58,7 @@ function SignedIn({ userId }) {
   const [Page, props] = PAGES[current]
   return (
     <Layout route={current} profile={base.data.profile}>
-      <Page key={current} {...props} {...base.data} reloadBase={base.reload} notify={notify} />
+      <Page key={current} {...props} {...base.data} part={part} reloadBase={base.reload} notify={notify} />
       <Toast toast={toast} onClose={closeToast} />
     </Layout>
   )
