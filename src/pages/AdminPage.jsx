@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react'
-import { Archive, CalendarCheck, ChevronRight, ImagePlus, KeyRound, Pencil, RotateCcw, Trash2, Upload, UserPlus } from 'lucide-react'
+import { Archive, CalendarCheck, ChevronRight, Crop, ImagePlus, KeyRound, Pencil, RotateCcw, Trash2, Upload, UserPlus } from 'lucide-react'
 import { errMsg, manageUser, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { addMonths, monthLabel, monthStart, rupiah } from '../lib/format.js'
 import { HOME_MENU, menuIcon } from '../lib/menu.js'
 import { DEFAULT_NAME, discard, photoUrls, saveIdentity, saveSettings, upload, useSettings } from '../lib/settings.js'
-import { shrinkIcon, shrinkLogo, shrinkPhoto } from '../lib/images.js'
+import { readPhoto, shrinkIcon, shrinkLogo } from '../lib/images.js'
 import { Logo, ROLE_LABEL } from '../components/Layout.jsx'
+import { PhotoCrop } from '../components/PhotoCrop.jsx'
 import { ActiveField, Field, FormModal, Notice, PageHeader, PasswordInput, Spinner, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 function RoleField({ value, onChange }) {
@@ -209,15 +210,34 @@ function PhotosCard({ notify }) {
   const { photos } = useSettings()
   const [error, setError] = useState('')
   const [asking, setAsking] = useState(null)
+  const [editing, setEditing] = useState(null) // { img, rest, replace?, key }
+  const [opening, setOpening] = useState(null)
   const query = useQuery(() => photoUrls(photos), [photos.join()])
+  /** Membuka pengatur untuk foto pertama; sisanya menunggu giliran. `replace`: foto lama yang diatur ulang. */
+  const edit = async (files, replace) => setEditing({ img: await readPhoto(files[0]), rest: files.slice(1), replace, key: crypto.randomUUID() })
   const add = async (files) => {
     if (photos.length + files.length > MAX_PHOTOS) throw new Error(`Paling banyak ${MAX_PHOTOS} foto.`)
-    const added = []
+    await edit(files)
+  }
+  const adjust = async (p) => {
+    setError('')
+    setOpening(p.path)
     try {
-      for (const f of files) added.push(await upload('photos', await shrinkPhoto(f)))
-      await saveSettings({ photos: [...photos, ...added] })
-    } catch (e) { added.forEach((p) => discard('photos', p)); throw e }
-    notify(`${files.length} foto ditambahkan.`)
+      const res = await fetch(p.url)
+      if (!res.ok) throw new Error('Foto tidak bisa dibuka. Muat ulang halaman lalu coba lagi.')
+      await edit([await res.blob()], p.path)
+    } catch (e) { setError(errMsg(e)) } finally { setOpening(null) }
+  }
+  const save = async (blob) => {
+    const { replace, rest } = editing
+    const path = await upload('photos', blob)
+    try {
+      await saveSettings({ photos: replace ? photos.map((p) => (p === replace ? path : p)) : [...photos, path] })
+    } catch (e) { discard('photos', path); throw e }
+    discard('photos', replace)
+    notify(replace ? 'Foto diperbarui.' : 'Foto ditambahkan.')
+    setEditing(null)
+    if (rest.length) await edit(rest).catch((e) => setError(errMsg(e)))
   }
   const remove = async () => {
     await saveSettings({ photos: photos.filter((p) => p !== asking.path) })
@@ -226,19 +246,21 @@ function PhotosCard({ notify }) {
     notify('Foto dihapus.')
   }
   return (
-    <Panel title="Foto Dashboard" sub={`${photos.length} dari ${MAX_PHOTOS} foto. Paling pas foto mendatar 16:9, mis. 1600 × 900.`}>
+    <Panel title="Foto Dashboard" sub={`${photos.length} dari ${MAX_PHOTOS} foto. Bagian yang tampil bisa diatur saat mengunggah.`}>
       {(error || query.error) && <div className="mb-3"><Notice>{error || query.error}</Notice></div>}
       {query.data?.length > 0 && (
         <ul className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {query.data.map((p, i) => (
             <li key={p.path} className="relative">
               <img src={p.url} alt={`Foto ${i + 1}`} className="aspect-video w-full rounded-xl bg-sky-100 object-cover" />
+              <button className={`${iconBtn} absolute left-1 top-1 !bg-white/90 !text-sky-800 shadow-sm`} onClick={() => adjust(p)} disabled={opening !== null} aria-label={`Atur foto ${i + 1}`} title="Atur potongan">{opening === p.path ? <Spinner /> : <Crop size={16} />}</button>
               <button className={`${iconBtn} absolute right-1 top-1 !bg-white/90 !text-red-700 shadow-sm`} onClick={() => setAsking(p)} aria-label={`Hapus foto ${i + 1}`} title="Hapus"><Trash2 size={16} /></button>
             </li>
           ))}
         </ul>
       )}
       <PickImage label="Pilih foto" icon={ImagePlus} multiple disabled={photos.length >= MAX_PHOTOS} onFiles={add} onError={setError}>Tambah foto</PickImage>
+      {editing && <PhotoCrop key={editing.key} img={editing.img} title={editing.rest.length ? `Atur foto (${editing.rest.length} lagi)` : 'Atur foto'} onClose={() => setEditing(null)} onSave={save} />}
       {asking && <FormModal title="Hapus foto?" submitLabel="Hapus" danger onClose={() => setAsking(null)} onSubmit={remove}><img src={asking.url} alt="" className="aspect-video w-full rounded-xl object-cover" /></FormModal>}
     </Panel>
   )
