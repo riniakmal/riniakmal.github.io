@@ -354,7 +354,7 @@ export default function NotesPage({ profile, notify }) {
 
   return (
     <>
-      <PageHeader title="Catatan">
+      <PageHeader title="Catatan" back>
         <button className={btn.primary} onClick={() => setMode('new')}><Plus size={17} /> Tambah catatan</button>
       </PageHeader>
       <QueryView query={query}>

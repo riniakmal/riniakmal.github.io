@@ -1,4 +1,4 @@
-// Bagian bersama untuk halaman berisi daftar panjang (Transaksi, Aktivitas), supaya cara pakainya seragam.
+// Bagian bersama untuk halaman berisi daftar panjang (isian uang, Aktivitas), supaya cara pakainya seragam.
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown, Search } from 'lucide-react'
 import { run } from '../lib/supabase.js'
@@ -6,7 +6,7 @@ import { addMonths, monthEnd, monthStart } from '../lib/format.js'
 import { ClearableInput, Field, Segmented } from './ui.jsx'
 
 export const SIZES = [10, 25, 50, 100]
-const savedSize = (key) => {
+export const savedSize = (key) => {
   try { const n = Number(localStorage.getItem(key)); return SIZES.includes(n) ? n : SIZES[0] } catch { return SIZES[0] }
 }
 

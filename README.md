@@ -1,42 +1,33 @@
 # Catatan Keuangan
 
-Pencatatan uang masuk/keluar, dan catatan (checklist atau tulisan bebas) untuk keluarga. React + Vite + Tailwind, backend Supabase.
+Pencatatan pemasukan, pengeluaran, tabungan, target, dan catatan untuk keluarga. React + Vite + Tailwind, backend Supabase.
 
 ## Peran
 
 | Peran | Bisa apa |
 |---|---|
-| **Super Admin** (1 akun) | Mendaftarkan dan mengelola pengguna, melihat dan mengubah semua transaksi termasuk yang pribadi, melihat log aktivitas |
-| **Admin** | Mengelola saldo awal, tabungan, dan pos anggaran. Tidak bisa melihat catatan pribadi orang lain |
-| **Anggota** | Mencatat transaksi dan catatan |
+| **Super Admin** (1 akun) | Semua hak admin, mengelola pengguna, melihat Aktivitas dan Arsip |
+| **Admin** | Mengelola semua isian, target, tutup bulan, foto, ikon, dan nama aplikasi |
+| **Anggota** | Mencatat pemasukan, pengeluaran (dan mengubah miliknya), serta catatan; melihat sisanya |
 
-Semua transaksi dan catatan baru terlihat oleh seluruh anggota. Catatan lama yang ditandai Pribadi tetap hanya terlihat oleh pemilik dan super admin.
-Transaksi hanya bisa diubah pemiliknya atau super admin; catatan boleh diisi, dicentang, dan diubah siapa saja, tetapi hanya dihapus pembuatnya atau super admin.
-Catatan yang disematkan tampil paling atas bagi semua anggota.
+## Isian uang
 
-## Aktivitas
+- **Saldo** = Pemasukan - Pengeluaran. Tabungan, Bulan Depan, dan Target hanya pencatatan.
+- **Bulan Depan**: pemasukan yang baru dipakai bulan depan. "Pindahkan" menyalinnya sama persis ke Pemasukan; sesudah itu baru bisa Clear All.
+- **Tutup Bulan** (menu Admin): mengosongkan Pemasukan dan Pengeluaran, menyalin Bulan Depan ke Pemasukan, lalu mengosongkan Bulan Depan. Semua berhasil atau semua batal.
+- Data yang dikosongkan masuk **Arsip** per bulan, lengkap dengan sisa saldonya, dan hanya bisa dilihat super admin.
+- Semua perubahan dicatat trigger database di menu **Aktivitas** (khusus super admin). Menghapus log meninggalkan satu baris jejak.
 
-Menu **Aktivitas** (khusus super admin) menampilkan semua penambahan, perubahan, dan penghapusan di Transaksi, Catatan, Saldo awal, Tabungan, Anggaran, dan Pengguna.
-Pencatatannya dilakukan trigger di database, jadi tidak bisa dilewati atau diubah dari aplikasi. Super admin bisa menghapus log;
-setiap penghapusan meninggalkan satu baris baru berisi siapa yang menghapus dan berapa banyak. Login dan isi kata sandi tidak dicatat.
+## Pengaturan aplikasi
+
+Foto Dashboard disimpan di bucket `photos` (hanya bisa dibuka setelah login). Ikon menu, ikon aplikasi, dan `manifest.json` di bucket `app-assets` (publik).
+Ikon menu bawaan: Fluent Emoji, lisensi MIT (`public/menu/LICENSE.txt`).
 
 ## Pasang di layar utama
 
 Menu **Akun** punya kartu "Pasang aplikasi": tombol langsung di Chrome/Edge, atau langkah manual di iPhone. Aplikasi tetap
 memerlukan internet; sengaja tanpa *service worker* supaya versi terbaru selalu yang terbuka.
 Ikon PNG di `public/` dibuat dari `public/icon.svg`.
-
-## Transaksi dan saldo
-
-- Transaksi hanya berisi jenis, jumlah, keterangan (wajib), dan tanggal. Transaksi baru selalu Bersama.
-- **Saldo awal** (menu Admin) adalah uang yang sudah ada sebelum mulai mencatat. Menambah saldo, tidak dihitung sebagai uang masuk.
-  Isinya dua: **Uang tersedia** dan **Tabungan**.
-- **Tabungan** (kartu di Dashboard): Setor memindahkan uang dari uang tersedia, Ambil mengembalikannya. Keduanya bukan uang masuk/keluar,
-  jadi total uang tidak berubah. Database menolak setoran atau pengambilan yang melebihi uangnya.
-- **Anggaran bulanan** (kartu di Dashboard): rencana per pos, tidak mengubah saldo. Uang keluar boleh diberi pos. Pos dan jumlahnya berlaku
-  terus sampai diubah; perubahan mulai berlaku bulan berjalan, bulan lalu tidak berubah. Lewat anggaran hanya diperingatkan, dan sisa tidak dibawa.
-- Tabel `wallets`, `transfers`, `categories`, dan `tasks` masih ada di database tetapi tidak punya menu. Transaksi baru otomatis memakai
-  dompet bersama pertama ("Kas Keluarga") dan kategori "Lainnya".
 
 Setiap kali `supabase/schema.sql` berubah, jalankan ulang seluruh isinya di SQL Editor. Aman dijalankan berulang.
 

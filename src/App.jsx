@@ -3,18 +3,25 @@ import { LogOut } from 'lucide-react'
 import { run, supabase } from './lib/supabase.js'
 import { useQuery, useRoute } from './lib/hooks.js'
 import { HeartLoader, Notice, Toast, btn } from './components/ui.jsx'
-import Layout, { canOpen } from './components/Layout.jsx'
+import { canOpen } from './lib/menu.js'
+import { loadSettings } from './lib/settings.js'
+import Layout from './components/Layout.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
-import TransactionsPage from './pages/TransactionsPage.jsx'
+import EntriesPage from './pages/EntriesPage.jsx'
+import TargetsPage from './pages/TargetsPage.jsx'
 import NotesPage from './pages/NotesPage.jsx'
 import AdminPage from './pages/AdminPage.jsx'
+import ArchivePage from './pages/ArchivePage.jsx'
 import ActivityPage from './pages/ActivityPage.jsx'
 import AccountPage from './pages/AccountPage.jsx'
 
 const Center = ({ children }) => <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center gap-4 p-4 text-sky-700">{children}</div>
 
-const PAGES = { dashboard: DashboardPage, transaksi: TransactionsPage, catatan: NotesPage, admin: AdminPage, aktivitas: ActivityPage, akun: AccountPage }
+const PAGES = {
+  dashboard: [DashboardPage], pemasukan: [EntriesPage, { kind: 'in' }], pengeluaran: [EntriesPage, { kind: 'out' }], tabungan: [EntriesPage, { kind: 'savings' }], 'bulan-depan': [EntriesPage, { kind: 'next' }],
+  target: [TargetsPage], catatan: [NotesPage], admin: [AdminPage], arsip: [ArchivePage], aktivitas: [ActivityPage], akun: [AccountPage],
+}
 
 function SignedIn({ userId }) {
   const route = useRoute()
@@ -26,12 +33,8 @@ function SignedIn({ userId }) {
     const profile = await run(supabase.from('profiles').select('*').eq('id', userId).maybeSingle())
     if (!profile) throw new Error('Profil akun tidak ditemukan. Pastikan supabase/schema.sql sudah dijalankan.')
     if (!profile.is_active) throw new Error('Akun Anda tidak aktif. Hubungi super admin.')
-    const [categories, members, wallets] = await Promise.all([
-      run(supabase.from('categories').select('*').order('name')),
-      run(supabase.from('profiles').select('*').order('created_at')),
-      run(supabase.from('wallets').select('*').order('is_shared', { ascending: false }).order('id')),
-    ])
-    return { profile, categories, members, wallets }
+    const [members] = await Promise.all([run(supabase.from('profiles').select('*').order('created_at')), loadSettings(true)])
+    return { profile, members }
   }, [userId])
 
   if (!base.data) {
@@ -52,10 +55,10 @@ function SignedIn({ userId }) {
 
   const allowed = PAGES[route] && canOpen(route, base.data.profile.role)
   const current = allowed ? route : 'dashboard'
-  const Page = PAGES[current]
+  const [Page, props] = PAGES[current]
   return (
     <Layout route={current} profile={base.data.profile}>
-      <Page {...base.data} reloadBase={base.reload} notify={notify} />
+      <Page key={current} {...props} {...base.data} reloadBase={base.reload} notify={notify} />
       <Toast toast={toast} onClose={closeToast} />
     </Layout>
   )
@@ -69,6 +72,9 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((_event, session) => setUserId(session?.user.id ?? null))
     return () => data.subscription.unsubscribe()
   }, [])
+
+  // Nama dan ikon di halaman login; bila gagal dimuat, yang tersimpan di perangkat tetap dipakai.
+  useEffect(() => { if (userId === null) loadSettings(false).catch(() => {}) }, [userId])
 
   if (!supabase) return <Center><Notice>Supabase belum tersambung. Isi URL dan publishable key di src/lib/supabase.js (langkahnya ada di README.md).</Notice></Center>
   if (userId === undefined) return <Center><HeartLoader /></Center>

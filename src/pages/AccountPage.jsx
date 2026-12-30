@@ -37,7 +37,7 @@ function InstallCard() {
     <section className={`${card} space-y-3 p-5 md:col-span-2`}>
       <h2 className="font-semibold text-slate-900">Pasang aplikasi</h2>
       {installed ? (
-        <p className="flex items-center gap-2 text-sm text-slate-600"><CircleCheck size={18} className="shrink-0 text-emerald-600" /> Sudah terpasang. Buka lewat ikon Keuangan.</p>
+        <p className="flex items-center gap-2 text-sm text-slate-600"><CircleCheck size={18} className="shrink-0 text-emerald-600" /> Sudah terpasang. Buka lewat ikonnya di layar utama.</p>
       ) : (
         <>
           <p className="text-sm text-slate-600">Buka langsung dari ikon di layar utama, tanpa mengetik alamat.</p>

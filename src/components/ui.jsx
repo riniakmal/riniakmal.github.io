@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Eye, EyeOff, Heart, LoaderCircle, Lock, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, CircleCheck, Eye, EyeOff, Heart, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { errMsg } from '../lib/supabase.js'
 import { digits } from '../lib/format.js'
 
@@ -33,13 +33,13 @@ export function Field({ label, hint, children }) {
 }
 
 /** Kolom rupiah dengan pemisah ribuan; nilainya angka bulat. */
-export function AmountInput({ value, onChange, large, ...props }) {
+export function AmountInput({ value, onChange, large, className = '', ...props }) {
   return (
     <span className="relative block">
       <span className="absolute left-3 top-1/2 -translate-y-1/2 font-semibold text-slate-500">Rp</span>
       <input {...props} inputMode="numeric" value={digits(value)} placeholder="0"
         onChange={(e) => onChange(Number(e.target.value.replace(/\D/g, '').slice(0, 12)))}
-        className={`${inputCls} pl-11 ${large ? 'py-3 text-xl font-bold sm:text-xl' : ''}`} />
+        className={`${inputCls} pl-11 ${large ? 'py-3 text-xl font-bold sm:text-xl' : ''} ${className}`} />
     </span>
   )
 }
@@ -75,10 +75,6 @@ export const ActiveField = ({ value, onChange, children }) => (
 )
 
 export const Status = ({ active }) => <span className={`rounded-md px-1.5 py-0.5 text-xs font-medium ${active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{active ? 'Aktif' : 'Nonaktif'}</span>
-
-export const PrivateBadge = () => (
-  <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600"><Lock size={11} /> Pribadi</span>
-)
 
 export function Notice({ tone = 'error', children }) {
   const error = tone === 'error'
@@ -145,12 +141,16 @@ export function Empty({ icon: Icon, children }) {
   return <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-slate-500"><Icon size={28} className="text-sky-300" />{children}</div>
 }
 
-export function PageHeader({ title, sub, children }) {
+/** `back`: tampilkan tombol kembali di HP; true = ke Dashboard, atau nama halaman lain. */
+export function PageHeader({ title, sub, back, children }) {
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-      <div>
+      <div className="flex min-w-0 items-center gap-1">
+        {back && <a href={`#/${back === true ? 'dashboard' : back}`} className={`${iconBtn} -ml-2 ${back === true ? 'lg:hidden' : ''}`} aria-label="Kembali"><ArrowLeft size={21} /></a>}
+        <div className="min-w-0">
         <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">{title}</h1>
         {sub && <p className="mt-0.5 text-sm text-slate-500">{sub}</p>}
+        </div>
       </div>
       {children}
     </div>

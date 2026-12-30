@@ -1,14 +1,17 @@
-import { useState } from 'react'
-import { KeyRound, Pencil, UserPlus } from 'lucide-react'
-import { manageUser, run, supabase } from '../lib/supabase.js'
+import { useRef, useState } from 'react'
+import { Archive, CalendarCheck, ChevronRight, ImagePlus, KeyRound, Pencil, RotateCcw, Trash2, Upload, UserPlus } from 'lucide-react'
+import { errMsg, manageUser, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
-import { rupiah } from '../lib/format.js'
-import { ROLE_LABEL } from '../components/Layout.jsx'
-import { ActiveField, AmountInput, Field, FormModal, PageHeader, PasswordInput, QueryView, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
+import { addMonths, monthLabel, monthStart, rupiah } from '../lib/format.js'
+import { HOME_MENU, menuIcon } from '../lib/menu.js'
+import { DEFAULT_NAME, discard, photoUrls, saveIdentity, saveSettings, upload, useSettings } from '../lib/settings.js'
+import { shrinkIcon, shrinkLogo, shrinkPhoto } from '../lib/images.js'
+import { Logo, ROLE_LABEL } from '../components/Layout.jsx'
+import { ActiveField, Field, FormModal, Notice, PageHeader, PasswordInput, Spinner, Status, btn, card, iconBtn, inputCls } from '../components/ui.jsx'
 
 function RoleField({ value, onChange }) {
   return (
-    <Field label="Peran" hint="Admin bisa mengelola saldo awal, tabungan, dan pos anggaran, tetapi tidak bisa melihat catatan pribadi orang lain.">
+    <Field label="Peran" hint="Admin bisa mengelola semua isian, tutup bulan, dan pengaturan aplikasi. Arsip dan Aktivitas tetap khusus super admin.">
       <select value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}><option value="user">Anggota</option><option value="admin">Admin</option></select>
     </Field>
   )
@@ -81,51 +84,163 @@ function UsersCard({ members, profile, onSaved }) {
   )
 }
 
-function OpeningForm({ item, onClose, onSaved }) {
-  const [amount, setAmount] = useState(item.amount)
-  const save = async () => {
-    await run(supabase.from('opening_balances').update({ amount }).eq('id', item.id).select('id').single())
-    onSaved('Saldo awal diperbarui.')
+const Panel = ({ title, sub, children }) => (
+  <section className={card}>
+    <div className="border-b border-sky-100 p-4"><h2 className="font-semibold">{title}</h2>{sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}</div>
+    <div className="p-4">{children}</div>
+  </section>
+)
+
+/** Tombol pilih gambar. `onFiles` boleh melempar galat; pesannya diteruskan ke `onError`. */
+function PickImage({ label, icon: Icon, multiple = false, disabled, onFiles, onError, className = btn.secondary, children }) {
+  const ref = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const pick = async (e) => {
+    const files = [...e.target.files]
+    e.target.value = '' // supaya berkas yang sama bisa dipilih lagi
+    if (!files.length) return
+    setBusy(true)
+    onError('')
+    try { await onFiles(files) } catch (err) { onError(errMsg(err)) } finally { setBusy(false) }
   }
   return (
-    <FormModal title={`Saldo awal: ${item.name}`} onClose={onClose} onSubmit={save}>
-      <Field label="Jumlah" hint={OPENING[item.kind]}><AmountInput autoFocus large value={amount} onChange={setAmount} /></Field>
-    </FormModal>
+    <>
+      <input ref={ref} type="file" accept="image/*" multiple={multiple} onChange={pick} className="hidden" aria-label={label} />
+      <button type="button" onClick={() => ref.current.click()} disabled={busy || disabled} className={className} aria-label={children ? undefined : label} title={label}>{busy ? <Spinner /> : <Icon size={16} />} {children}</button>
+    </>
   )
 }
 
-const OPENING = { cash: 'Tunai dan rekening untuk kebutuhan sehari-hari', savings: 'Uang yang sudah ditabung sebelumnya' }
-
-/** Uang yang sudah ada sebelum mulai mencatat; dikelola admin dan super admin. */
-function OpeningCard({ notify }) {
-  const [editing, setEditing] = useState(null)
-  const query = useQuery(() => run(supabase.from('opening_balances').select('id,kind,name,amount').order('kind')), [])
+/** Sampai tanggal 10 biasanya yang ditutup bulan lalu; aturannya sama dengan closing_period di schema.sql. */
+function CloseMonthForm({ totals, isSuper, onClose, onSaved }) {
+  const now = monthStart()
+  const prev = addMonths(now, -1)
+  const [period, setPeriod] = useState(new Date().getDate() <= 10 ? prev : now)
+  const left = totals.in - totals.out
+  const save = async () => { await run(supabase.rpc('close_month', { p_period: period })); onSaved(`Bulan ${monthLabel(period)} sudah ditutup.`) }
   return (
-    <>
-      <QueryView query={query}>
-        {(rows) => (
-          <div className={card}>
-            <div className="border-b border-sky-100 p-4">
-              <h2 className="font-semibold">Saldo awal: {rupiah(rows.reduce((a, r) => a + r.amount, 0))}</h2>
-              <p className="mt-0.5 text-xs text-slate-500">Uang yang sudah ada sebelum mulai mencatat. Cukup diisi sekali, dan tidak dihitung sebagai uang masuk.</p>
+    <FormModal title="Tutup Bulan" submitLabel="Tutup Bulan" danger onClose={onClose} onSubmit={save}>
+      <Field label="Bulan yang ditutup"><select value={period} onChange={(e) => setPeriod(e.target.value)} className={inputCls}>{[now, prev].map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</select></Field>
+      {left > 0 && <Notice>Masih ada sisa saldo {rupiah(left)}. Bila ingin dialokasikan, tekan Batal lalu catat dulu ke Tabungan atau Bulan Depan.</Notice>}
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
+        <li>Pemasukan {rupiah(totals.in)} dan Pengeluaran {rupiah(totals.out)} dikosongkan.</li>
+        <li>Bulan Depan {rupiah(totals.next)} menjadi Pemasukan, lalu Bulan Depan dikosongkan.</li>
+      </ol>
+      <p className="text-sm text-slate-600">Tabungan, Target, dan Catatan tidak berubah. {isSuper ? 'Data lama tersimpan di Arsip.' : 'Data yang dikosongkan tidak bisa dikembalikan ke tabelnya.'}</p>
+    </FormModal>
+  )
+}
+function CloseMonthCard({ isSuper, notify }) {
+  const [totals, setTotals] = useState(null) // terisi = popup terbuka
+  const [error, setError] = useState('')
+  const open = async () => { setError(''); try { setTotals(await run(supabase.rpc('totals'))) } catch (e) { setError(errMsg(e)) } }
+  return (
+    <Panel title="Tutup Bulan" sub="Mulai bulan baru dari kosong, dengan isian Bulan Depan sebagai Pemasukan">
+      {error && <div className="mb-3"><Notice>{error}</Notice></div>}
+      <div className="flex flex-wrap gap-2">
+        <button className={btn.primary} onClick={open}><CalendarCheck size={17} /> Tutup Bulan</button>
+        {isSuper && <a href="#/arsip" className={btn.secondary}><Archive size={17} /> Lihat Arsip <ChevronRight size={16} /></a>}
+      </div>
+      {totals && <CloseMonthForm totals={totals} isSuper={isSuper} onClose={() => setTotals(null)} onSaved={(msg) => { setTotals(null); notify(msg) }} />}
+    </Panel>
+  )
+}
+
+function IdentityCard({ notify }) {
+  const { app_name, logo } = useSettings()
+  const [name, setName] = useState(app_name)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const saveName = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    try { await saveIdentity(name.trim() || DEFAULT_NAME, logo); setName(name.trim() || DEFAULT_NAME); notify('Nama aplikasi diganti.') } catch (err) { setError(errMsg(err)) } finally { setBusy(false) }
+  }
+  const setLogo = async (path) => { await saveIdentity(app_name, path); discard('app-assets', logo); notify('Ikon aplikasi diganti.') }
+  return (
+    <Panel title="Nama dan ikon aplikasi" sub="HP yang sudah memasang aplikasi mungkin perlu memasang ulang supaya ikonnya berganti">
+      {error && <div className="mb-3"><Notice>{error}</Notice></div>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Logo className="h-16 w-16 rounded-2xl" size={32} />
+        <PickImage label="Pilih ikon aplikasi" icon={Upload} onError={setError} onFiles={async ([f]) => setLogo(await upload('app-assets', await shrinkLogo(f)))}>Ganti ikon</PickImage>
+        {logo && <button className={btn.secondary} onClick={() => setLogo(null).catch((e) => setError(errMsg(e)))}><RotateCcw size={16} /> Ikon bawaan</button>}
+      </div>
+      <form onSubmit={saveName} className="mt-4 flex items-end gap-2 sm:max-w-md">
+        <div className="min-w-0 flex-1"><Field label="Nama aplikasi"><input required maxLength={30} value={name} onChange={(e) => setName(e.target.value)} className={inputCls} /></Field></div>
+        <button type="submit" disabled={busy || name.trim() === app_name} className={btn.primary}>{busy && <Spinner />} Simpan</button>
+      </form>
+    </Panel>
+  )
+}
+
+function MenuIconsCard({ notify }) {
+  const { icons } = useSettings()
+  const [error, setError] = useState('')
+  const change = async (key, path) => {
+    const { [key]: old, ...rest } = icons
+    await saveSettings({ icons: path ? { ...rest, [key]: path } : rest })
+    discard('app-assets', old)
+    notify('Ikon menu diganti.')
+  }
+  return (
+    <Panel title="Ikon menu" sub="PNG transparan paling bagus. GIF bergerak juga bisa, paling besar 2 MB.">
+      {error && <div className="mb-3"><Notice>{error}</Notice></div>}
+      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {HOME_MENU.map(([key, label]) => (
+          <li key={key} className="flex items-center gap-2 rounded-2xl border border-sky-100 p-2">
+            <img src={menuIcon(icons, key)} alt="" className="h-11 w-11 shrink-0 object-contain" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-900 sm:text-sm">{label}</p>
+              <span className="-ml-2 flex">
+                <PickImage label={`Ganti ikon ${label}`} icon={Upload} className={iconBtn} onError={setError} onFiles={async ([f]) => change(key, await upload('app-assets', await shrinkIcon(f)))} />
+                {icons[key] && <button className={iconBtn} onClick={() => change(key, null).catch((e) => setError(errMsg(e)))} aria-label={`Kembalikan ikon ${label}`} title="Ikon bawaan"><RotateCcw size={16} /></button>}
+              </span>
             </div>
-            <ul className="divide-y divide-sky-50">
-              {rows.map((r) => (
-                <li key={r.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-slate-900">{r.name}</p>
-                    <p className="text-xs text-slate-500">{OPENING[r.kind]}</p>
-                  </div>
-                  <span className="shrink-0 font-bold tabular-nums text-slate-900">{rupiah(r.amount)}</span>
-                  <button className={`${iconBtn} -mr-2`} onClick={() => setEditing(r)} aria-label={`Ubah ${r.name}`} title="Ubah"><Pencil size={16} /></button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </QueryView>
-      {editing && <OpeningForm item={editing} onClose={() => setEditing(null)} onSaved={(msg) => { setEditing(null); notify(msg); query.reload() }} />}
-    </>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+const MAX_PHOTOS = 10
+function PhotosCard({ notify }) {
+  const { photos } = useSettings()
+  const [error, setError] = useState('')
+  const [asking, setAsking] = useState(null)
+  const query = useQuery(() => photoUrls(photos), [photos.join()])
+  const add = async (files) => {
+    if (photos.length + files.length > MAX_PHOTOS) throw new Error(`Paling banyak ${MAX_PHOTOS} foto.`)
+    const added = []
+    try {
+      for (const f of files) added.push(await upload('photos', await shrinkPhoto(f)))
+      await saveSettings({ photos: [...photos, ...added] })
+    } catch (e) { added.forEach((p) => discard('photos', p)); throw e }
+    notify(`${files.length} foto ditambahkan.`)
+  }
+  const remove = async () => {
+    await saveSettings({ photos: photos.filter((p) => p !== asking.path) })
+    discard('photos', asking.path)
+    setAsking(null)
+    notify('Foto dihapus.')
+  }
+  return (
+    <Panel title="Foto Dashboard" sub={`${photos.length} dari ${MAX_PHOTOS} foto. Lebih dari satu foto menjadi slider.`}>
+      {(error || query.error) && <div className="mb-3"><Notice>{error || query.error}</Notice></div>}
+      {query.data?.length > 0 && (
+        <ul className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {query.data.map((p, i) => (
+            <li key={p.path} className="relative">
+              <img src={p.url} alt={`Foto ${i + 1}`} className="aspect-video w-full rounded-xl bg-sky-100 object-cover" />
+              <button className={`${iconBtn} absolute right-1 top-1 !bg-white/90 !text-red-700 shadow-sm`} onClick={() => setAsking(p)} aria-label={`Hapus foto ${i + 1}`} title="Hapus"><Trash2 size={16} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <PickImage label="Pilih foto" icon={ImagePlus} multiple disabled={photos.length >= MAX_PHOTOS} onFiles={add} onError={setError}>Tambah foto</PickImage>
+      {asking && <FormModal title="Hapus foto?" submitLabel="Hapus" danger onClose={() => setAsking(null)} onSubmit={remove}><img src={asking.url} alt="" className="aspect-video w-full rounded-xl object-cover" /></FormModal>}
+    </Panel>
   )
 }
 
@@ -133,9 +248,12 @@ export default function AdminPage({ profile, members, reloadBase, notify }) {
   const isSuper = profile.role === 'super_admin'
   return (
     <>
-      <PageHeader title="Panel Admin" sub={isSuper ? 'Kelola saldo awal dan pengguna' : 'Kelola saldo awal'} />
+      <PageHeader title="Admin" sub={isSuper ? 'Tutup bulan, pengaturan aplikasi, dan pengguna' : 'Tutup bulan dan pengaturan aplikasi'} />
       <div className="space-y-4">
-        <OpeningCard notify={notify} />
+        <CloseMonthCard isSuper={isSuper} notify={notify} />
+        <PhotosCard notify={notify} />
+        <MenuIconsCard notify={notify} />
+        <IdentityCard notify={notify} />
         {isSuper && <UsersCard members={members} profile={profile} onSaved={(msg) => { notify(msg); reloadBase() }} />}
       </div>
     </>

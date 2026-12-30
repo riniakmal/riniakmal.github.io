@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { LogIn, Wallet } from 'lucide-react'
+import { LogIn } from 'lucide-react'
 import { errMsg, run, supabase } from '../lib/supabase.js'
+import { useSettings } from '../lib/settings.js'
+import { Logo } from '../components/Layout.jsx'
 import { Field, Notice, PasswordInput, Spinner, btn, card, inputCls } from '../components/ui.jsx'
 
 export default function LoginPage() {
@@ -8,6 +10,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  const { app_name } = useSettings()
 
   const submit = async (e) => {
     e.preventDefault()
@@ -20,8 +24,8 @@ export default function LoginPage() {
     <div className="flex min-h-dvh items-center justify-center bg-linear-to-b from-sky-200 to-sky-50 p-4">
       <main className="w-full max-w-sm">
         <div className="mb-6 text-center">
-          <span className="inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-sky-600 shadow-sm"><Wallet size={32} /></span>
-          <h1 className="mt-4 text-2xl font-bold text-sky-950">Catatan Keuangan</h1>
+          <Logo className="mx-auto !flex h-16 w-16 rounded-2xl !bg-white !text-sky-600 shadow-sm" size={32} />
+          <h1 className="mt-4 text-2xl font-bold text-sky-950">{app_name}</h1>
         </div>
         <form onSubmit={submit} className={`${card} space-y-4 p-6`}>
           <Field label="Email"><input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="nama@email.com" className={inputCls} /></Field>

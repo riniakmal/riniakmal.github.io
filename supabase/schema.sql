@@ -3,12 +3,36 @@
 -- Jalankan seluruh file ini di Supabase Dashboard → SQL Editor → Run.
 -- Aman dijalankan ulang.
 --
+-- PERTAMA KALI dijalankan di versi ini: transaksi, saldo awal, tabungan, dan anggaran versi lama DIHAPUS
+-- (mulai dari 0). Catatan, akun, dan log aktivitas tetap ada.
+--
 -- Peran:
---   super_admin : hanya 1 akun. Mendaftarkan & mengelola pengguna, melihat semua catatan.
---   admin       : mengelola saldo awal, tabungan, dan pos anggaran. TIDAK bisa melihat catatan pribadi orang lain.
---   user        : anggota keluarga biasa.
+--   super_admin : hanya 1 akun. Semua hak admin, ditambah mengelola pengguna, melihat log aktivitas dan arsip.
+--   admin       : mengelola semua isian, tutup bulan, dan pengaturan aplikasi. TIDAK bisa melihat arsip.
+--   user        : anggota keluarga biasa; mencatat pemasukan, pengeluaran, dan catatan.
 -- Akun pertama yang dibuat otomatis menjadi super_admin.
 -- =============================================================================
+
+-- ---------------------------------------------------------------------------
+-- TABEL VERSI LAMA
+-- ---------------------------------------------------------------------------
+
+drop table if exists public.transactions, public.transfers, public.wallets, public.categories,
+  public.opening_balances, public.savings_moves, public.budget_amounts, public.budgets cascade;
+-- Tugas lama hanya dibuang bila kosong, supaya tidak ada tulisan yang hilang diam-diam.
+do $$
+declare
+  v_empty boolean;
+begin
+  if to_regclass('public.tasks') is not null then
+    execute 'select not exists (select 1 from public.tasks)' into v_empty;
+    if v_empty then drop table public.tasks; end if;
+  end if;
+end
+$$;
+drop function if exists public.dashboard_summary(date, text), public.budget_summary(date), public.save_budget(bigint, text, bigint),
+  public.wallet_balances(date), public.ensure_first_wallet(), public.check_transaction_wallet(), public.check_savings(),
+  public.log_transactions(), public.log_opening_balances(), public.log_savings_moves();
 
 -- ---------------------------------------------------------------------------
 -- TABEL
@@ -24,122 +48,57 @@ create table if not exists public.profiles (
 );
 create unique index if not exists profiles_one_super_admin on public.profiles (role) where role = 'super_admin';
 
-create table if not exists public.categories (
+-- Arsip satu periode (bulan). Isinya baris entries yang archive_id-nya menunjuk ke sini; hanya super admin yang bisa melihat.
+create table if not exists public.archives (
   id bigint generated always as identity primary key,
-  kind text not null check (kind in ('in', 'out')),
-  name text not null check (length(trim(name)) between 1 and 50),
-  is_active boolean not null default true,
+  period date not null unique check (extract(day from period) = 1),
+  updated_at timestamptz not null default now()
+);
+
+-- Semua isian uang: 'in' pemasukan, 'out' pengeluaran, 'savings' tabungan, 'next' pemasukan untuk bulan depan.
+-- Saldo = in - out yang belum diarsipkan. Tabungan dan bulan depan tidak ikut dihitung.
+-- moved_to: baris bulan depan yang sudah disalin ke pemasukan. Kosong lagi bila salinannya dihapus.
+create table if not exists public.entries (
+  id bigint generated always as identity primary key,
+  kind text not null check (kind in ('in', 'out', 'savings', 'next')),
+  entry_date date not null default current_date,
+  note text not null check (length(trim(note)) between 1 and 200),
+  amount bigint not null check (amount between 1 and 999999999999),
+  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
   created_at timestamptz not null default now(),
-  unique (kind, name),
-  unique (id, kind)
+  archive_id bigint references public.archives (id) on delete restrict,
+  moved_to bigint references public.entries (id) on delete set null,
+  check (moved_to is null or kind = 'next')
 );
+create index if not exists entries_active_idx on public.entries (kind, id) where archive_id is null;
+create index if not exists entries_archive_idx on public.entries (archive_id, kind, id) where archive_id is not null;
+create index if not exists entries_moved_idx on public.entries (moved_to) where moved_to is not null;
+create index if not exists entries_user_idx on public.entries (user_id);
 
--- Catatan milik pengguna tidak ikut terhapus diam-diam: akun yang punya catatan
--- tidak bisa dihapus, cukup dinonaktifkan.
-create table if not exists public.transactions (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
-  kind text not null check (kind in ('in', 'out')),
-  amount bigint not null check (amount between 1 and 999999999999),
-  category_id bigint not null,
-  note text not null default '' check (length(note) <= 200),
-  tx_date date not null default current_date,
-  is_shared boolean not null default true,
-  created_at timestamptz not null default now(),
-  -- jenis kategori harus sama dengan jenis transaksi
-  foreign key (category_id, kind) references public.categories (id, kind) on delete restrict
-);
-create index if not exists transactions_date_idx on public.transactions (tx_date desc, created_at desc);
-create index if not exists transactions_user_idx on public.transactions (user_id, tx_date desc);
-create index if not exists transactions_category_idx on public.transactions (category_id);
-
--- Dompet: tunai, rekening bank, e-wallet. Bersama = dipakai semua anggota; pribadi = hanya pemiliknya.
--- is_shared tidak bisa diubah setelah dibuat, supaya catatan di dalamnya tidak mendadak terbuka/tertutup.
-create table if not exists public.wallets (
+-- Target: hanya pencatatan, tidak memengaruhi saldo.
+create table if not exists public.targets (
   id bigint generated always as identity primary key,
-  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
-  name text not null check (length(trim(name)) between 1 and 50),
-  kind text not null default 'cash' check (kind in ('cash', 'bank', 'ewallet')),
-  opening_balance bigint not null default 0 check (opening_balance between 0 and 999999999999),
-  is_shared boolean not null default true,
-  is_active boolean not null default true,
+  name text not null check (length(trim(name)) between 1 and 80),
+  price bigint not null check (price between 1 and 999999999999),
   created_at timestamptz not null default now()
 );
-create index if not exists wallets_user_idx on public.wallets (user_id);
-
-alter table public.transactions add column if not exists wallet_id bigint references public.wallets (id) on delete restrict;
-create index if not exists transactions_wallet_idx on public.transactions (wallet_id);
-
--- Pindah uang antar dompet: bukan pemasukan maupun pengeluaran.
-create table if not exists public.transfers (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
-  from_wallet bigint not null references public.wallets (id) on delete restrict,
-  to_wallet bigint not null references public.wallets (id) on delete restrict,
-  amount bigint not null check (amount between 1 and 999999999999),
-  note text not null default '' check (length(note) <= 200),
-  tx_date date not null default current_date,
-  created_at timestamptz not null default now(),
-  check (from_wallet <> to_wallet)
-);
-create index if not exists transfers_from_idx on public.transfers (from_wallet);
-create index if not exists transfers_to_idx on public.transfers (to_wallet);
-
--- Saldo awal: uang yang sudah ada sebelum mulai mencatat. Menambah saldo, bukan uang masuk.
-create table if not exists public.opening_balances (
+create table if not exists public.target_funds (
   id bigint generated always as identity primary key,
-  name text not null check (length(trim(name)) between 1 and 50),
+  target_id bigint not null references public.targets (id) on delete cascade,
   amount bigint not null check (amount between 1 and 999999999999),
-  created_at timestamptz not null default now()
+  fund_date date not null default current_date
 );
+create index if not exists target_funds_target_idx on public.target_funds (target_id);
 
--- Tepat dua baris: uang tersedia ('cash') dan tabungan ('savings'). Isian versi lama dijumlahkan ke uang tersedia.
-drop trigger if exists opening_balances_log on public.opening_balances; -- dipasang lagi di bagian log
-drop trigger if exists opening_balances_check_savings on public.opening_balances;
-alter table public.opening_balances add column if not exists kind text check (kind in ('cash', 'savings'));
-alter table public.opening_balances drop constraint if exists opening_balances_amount_check;
-alter table public.opening_balances add constraint opening_balances_amount_check check (amount between 0 and 999999999999);
-do $$
-begin
-  if not exists (select 1 from public.opening_balances where kind is not null) then
-    insert into public.opening_balances (name, kind, amount)
-    values ('Uang tersedia', 'cash', (select coalesce(sum(amount), 0) from public.opening_balances)), ('Tabungan', 'savings', 0);
-    delete from public.opening_balances where kind is null;
-  end if;
-end
-$$;
-alter table public.opening_balances alter column kind set not null;
-create unique index if not exists opening_balances_kind_idx on public.opening_balances (kind);
-
--- Setor ('in') dan ambil ('out') tabungan: memindahkan uang, bukan pemasukan maupun pengeluaran.
-create table if not exists public.savings_moves (
-  id bigint generated always as identity primary key,
-  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
-  kind text not null check (kind in ('in', 'out')),
-  amount bigint not null check (amount between 1 and 999999999999),
-  note text not null default '' check (length(note) <= 200),
-  tx_date date not null default current_date,
-  created_at timestamptz not null default now()
+-- Pengaturan aplikasi, tepat satu baris. logo, icons, dan photos berisi nama berkas di Storage.
+create table if not exists public.app_settings (
+  id boolean primary key default true check (id),
+  app_name text not null default 'Catatan Keuangan' check (length(trim(app_name)) between 1 and 30),
+  logo text,
+  icons jsonb not null default '{}' check (jsonb_typeof(icons) = 'object'),
+  photos jsonb not null default '[]' check (jsonb_typeof(photos) = 'array' and jsonb_array_length(photos) <= 10)
 );
-create index if not exists savings_moves_date_idx on public.savings_moves (tx_date desc, created_at desc);
-
--- Pos anggaran bulanan: rencana pemakaian uang masuk, tidak mengubah saldo.
--- Satu baris budget_amounts berlaku mulai bulannya sampai ada baris yang lebih baru; amount kosong = pos dihapus mulai bulan itu.
-create table if not exists public.budgets (
-  id bigint generated always as identity primary key,
-  name text not null check (length(trim(name)) between 1 and 50),
-  created_at timestamptz not null default now()
-);
-create table if not exists public.budget_amounts (
-  budget_id bigint not null references public.budgets (id) on delete cascade,
-  month date not null check (extract(day from month) = 1),
-  amount bigint check (amount between 1 and 999999999999),
-  primary key (budget_id, month)
-);
-alter table public.transactions add column if not exists budget_id bigint references public.budgets (id) on delete restrict;
-alter table public.transactions drop constraint if exists transactions_budget_out_check;
-alter table public.transactions add constraint transactions_budget_out_check check (budget_id is null or kind = 'out');
-create index if not exists transactions_budget_idx on public.transactions (budget_id);
+insert into public.app_settings default values on conflict do nothing;
 
 -- Catatan: kind 'list' = checklist (isinya di note_items), 'text' = tulisan bebas (isinya di body). Dipakai bersama semua anggota.
 create table if not exists public.notes (
@@ -169,7 +128,7 @@ create table if not exists public.activity_logs (
   created_at timestamptz not null default now(),
   actor_id uuid references public.profiles (id) on delete set null,
   actor_name text not null default '', -- kosong = bukan lewat aplikasi (mis. Supabase Dashboard)
-  area text not null check (area in ('transaksi', 'catatan', 'saldo_awal', 'pengguna')),
+  area text not null, -- pemasukan, pengeluaran, tabungan, bulan_depan, target, catatan, pengaturan, pengguna, aktivitas
   action text not null check (action in ('insert', 'update', 'delete')),
   record_id text not null,
   description text not null,
@@ -179,22 +138,7 @@ create table if not exists public.activity_logs (
 alter table public.activity_logs add column if not exists old_text text;
 alter table public.activity_logs add column if not exists new_text text;
 alter table public.activity_logs drop constraint if exists activity_logs_area_check;
-alter table public.activity_logs add constraint activity_logs_area_check check (area in ('transaksi', 'catatan', 'saldo_awal', 'tabungan', 'anggaran', 'pengguna', 'aktivitas'));
 create index if not exists activity_logs_created_idx on public.activity_logs (created_at desc, id desc);
-
--- Tugas (versi lama, sudah digantikan catatan; tabel dipertahankan agar data tidak hilang).
-create table if not exists public.tasks (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null default auth.uid() references public.profiles (id) on delete restrict,
-  title text not null check (length(trim(title)) between 1 and 120),
-  note text not null default '' check (length(note) <= 500),
-  due_date date,
-  priority smallint not null default 2 check (priority between 1 and 3), -- 1 tinggi, 2 sedang, 3 rendah
-  is_done boolean not null default false,
-  is_shared boolean not null default true,
-  created_at timestamptz not null default now()
-);
-create index if not exists tasks_user_idx on public.tasks (user_id, is_done);
 
 -- ---------------------------------------------------------------------------
 -- FUNGSI BANTU
@@ -230,7 +174,6 @@ begin
     v_first
   )
   on conflict (id) do nothing;
-  if v_first then perform public.ensure_first_wallet(); end if;
   return new;
 end
 $$;
@@ -255,59 +198,6 @@ begin
 end
 $$;
 
--- Dompet pertama milik keluarga. Dipanggil saat super admin pertama dibuat & saat skema dijalankan ulang.
-create or replace function public.ensure_first_wallet()
-returns void language sql security definer set search_path = '' as $$
-  insert into public.wallets (user_id, name, kind, is_shared)
-  select p.id, 'Kas Keluarga', 'cash', true
-  from public.profiles p
-  where p.role = 'super_admin' and not exists (select 1 from public.wallets where is_shared)
-$$;
-select public.ensure_first_wallet();
-
--- Saldo awal dompet bersama (tahap 2) dipindah ke uang tersedia di opening_balances; total saldo tidak berubah.
-update public.opening_balances
-   set amount = amount + (select coalesce(sum(opening_balance), 0) from public.wallets where is_shared)
- where kind = 'cash' and exists (select 1 from public.wallets where is_shared and opening_balance > 0);
-update public.wallets set opening_balance = 0 where is_shared and opening_balance > 0;
-
--- Aturan dompet pada transaksi:
---   * dompet harus bersama, atau milik pemilik transaksi;
---   * transaksi di dompet bersama selalu bersama, supaya saldonya cocok bagi semua anggota.
-create or replace function public.check_transaction_wallet()
-returns trigger language plpgsql security definer set search_path = '' as $$
-declare
-  w record;
-begin
-  select user_id, is_shared into w from public.wallets where id = new.wallet_id;
-  if not found or (not w.is_shared and w.user_id <> new.user_id) then
-    raise exception 'Dompet tidak ditemukan.';
-  end if;
-  if w.is_shared and not new.is_shared then
-    raise exception 'Transaksi pribadi harus memakai dompet pribadi.';
-  end if;
-  return new;
-end
-$$;
-
--- Transaksi dari tahap 1 (belum punya dompet): yang bersama masuk dompet bersama tertua,
--- yang pribadi masuk "Dompet Pribadi" milik pemiliknya.
-insert into public.wallets (user_id, name, kind, is_shared)
-select distinct t.user_id, 'Dompet Pribadi', 'cash', false
-from public.transactions t
-where t.wallet_id is null and not t.is_shared
-  and not exists (select 1 from public.wallets w where w.user_id = t.user_id and not w.is_shared);
-update public.transactions t
-   set wallet_id = case when t.is_shared
-         then (select min(w.id) from public.wallets w where w.is_shared)
-         else (select min(w.id) from public.wallets w where w.user_id = t.user_id and not w.is_shared) end
- where t.wallet_id is null;
-alter table public.transactions alter column wallet_id set not null;
-
-drop trigger if exists transactions_check_wallet on public.transactions;
-create trigger transactions_check_wallet before insert or update on public.transactions
-  for each row execute function public.check_transaction_wallet();
-
 -- Ubah nama / peran / status anggota (khusus super admin).
 create or replace function public.super_set_user(p_user uuid, p_name text default null, p_role text default null, p_active boolean default null)
 returns void language plpgsql security definer set search_path = '' as $$
@@ -324,191 +214,22 @@ begin
 end
 $$;
 
--- Saldo tiap dompet yang boleh dilihat pemanggil (SECURITY INVOKER), dihitung sebelum tanggal p_before bila diisi.
-create or replace function public.wallet_balances(p_before date default null)
-returns table (id bigint, balance bigint) language sql stable security invoker set search_path = '' as $$
-  with moves as (
-    select wallet_id, case when kind = 'in' then amount else -amount end as delta, tx_date from public.transactions
-    union all
-    select to_wallet, amount, tx_date from public.transfers
-    union all
-    select from_wallet, -amount, tx_date from public.transfers
-  ),
-  sums as (
-    select wallet_id, sum(delta) as total from moves where p_before is null or tx_date < p_before group by wallet_id
-  )
-  select w.id, (w.opening_balance + coalesce(s.total, 0))::bigint
-  from public.wallets w left join sums s on s.wallet_id = w.id
-$$;
-
--- Tabungan tidak boleh minus, dan setoran tidak boleh melebihi uang tersedia (angka yang sama dengan Dashboard bulan ini).
--- Dikunci per transaksi database supaya dua perangkat yang menyimpan bersamaan tidak sama-sama lolos.
-create or replace function public.check_savings()
-returns trigger language plpgsql security definer set search_path = '' as $$
-declare
-  v_today date := (now() at time zone 'Asia/Jakarta')::date;
-  v_savings bigint;
-  v_total bigint;
-begin
-  perform pg_advisory_xact_lock(hashtext('tabungan'));
-  select (select amount from public.opening_balances where kind = 'savings')
-       + (select coalesce(sum(case when kind = 'in' then amount else -amount end), 0) from public.savings_moves) into v_savings;
-  if v_savings < 0 then raise exception 'Tabungan tidak cukup.'; end if;
-  if tg_table_name = 'savings_moves' and tg_op = 'INSERT' then
-    if new.tx_date > v_today + 1 then raise exception 'Tanggal tidak boleh di masa depan.'; end if;
-    if new.kind = 'in' then
-      select (select sum(amount) from public.opening_balances) + coalesce(sum(b.balance), 0) into v_total
-      from public.wallet_balances((date_trunc('month', v_today::timestamp) + interval '1 month')::date) b
-      join public.wallets w on w.id = b.id
-      where w.is_shared or w.user_id = auth.uid();
-      if v_total < v_savings then raise exception 'Uang tersedia tidak cukup.'; end if;
-    end if;
-  end if;
-  return null;
-end
-$$;
-drop trigger if exists savings_moves_check on public.savings_moves;
-create trigger savings_moves_check after insert or delete on public.savings_moves
-  for each row execute function public.check_savings();
-create trigger opening_balances_check_savings after update on public.opening_balances
-  for each row execute function public.check_savings();
-
--- Ringkasan dashboard. SECURITY INVOKER: hanya menghitung baris yang boleh dilihat pemanggil.
---   p_scope 'all'     : bersama + pribadi sendiri
---           'shared'  : bersama saja
---           'private' : pribadi sendiri saja
--- Saldo dihitung dari saldo awal + dompet, sedangkan masuk/keluar dari transaksi. Belanja bersama yang dibayar
--- dari dompet pribadi anggota lain terhitung sebagai pengeluaran, tetapi tidak mengurangi saldo Anda.
--- balance = seluruh uang; savings = bagiannya yang ditabung; selisihnya adalah uang tersedia.
-drop function if exists public.dashboard_summary(date, text, uuid); -- versi tahap 1
-create or replace function public.dashboard_summary(p_month date, p_scope text default 'all')
+-- Jumlah tiap jenis yang belum diarsipkan.
+create or replace function public.totals()
 returns jsonb language sql stable security invoker set search_path = '' as $$
-  with bounds as (
-    select date_trunc('month', p_month::timestamp)::date as m0,
-           (date_trunc('month', p_month::timestamp) + interval '1 month')::date as m1,
-           (date_trunc('month', p_month::timestamp) - interval '5 months')::date as s0
-  ),
-  tx as (
-    select t.kind, t.amount, t.category_id, t.tx_date
-    from public.transactions t, bounds b
-    where t.tx_date >= b.s0 and t.tx_date < b.m1
-      and case p_scope
-            when 'shared' then t.is_shared
-            when 'private' then not t.is_shared and t.user_id = (select auth.uid())
-            else t.is_shared or t.user_id = (select auth.uid())
-          end
-  ),
-  purses as (
-    select w.id, w.name, w.kind, w.is_shared, w.is_active, x.balance
-    from public.wallets w
-    join public.wallet_balances((select m1 from bounds)) x on x.id = w.id
-    where case p_scope
-            when 'shared' then w.is_shared
-            when 'private' then not w.is_shared and w.user_id = (select auth.uid())
-            else w.is_shared or w.user_id = (select auth.uid())
-          end
-  )
   select jsonb_build_object(
-    'balance', (select coalesce(sum(balance), 0) from purses)
-             + case when p_scope = 'private' then 0 else (select coalesce(sum(amount), 0) from public.opening_balances) end,
-    'savings', case when p_scope = 'private' then 0 else
-        (select coalesce(sum(amount), 0) from public.opening_balances where kind = 'savings')
-      + (select coalesce(sum(case when m.kind = 'in' then m.amount else -m.amount end), 0) from public.savings_moves m, bounds b where m.tx_date < b.m1) end,
-    'wallets', (
-      select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'kind', kind, 'is_shared', is_shared, 'balance', balance)
-                                order by is_shared desc, id), '[]'::jsonb)
-      from purses where is_active or balance <> 0
-    ),
-    'months', (
-      select jsonb_agg(jsonb_build_object('month', g.m::date, 'in', coalesce(s.i, 0), 'out', coalesce(s.o, 0)) order by g.m)
-      from bounds b
-      cross join lateral generate_series(b.s0::timestamp, b.m0::timestamp, interval '1 month') as g (m)
-      left join (
-        select date_trunc('month', tx_date::timestamp) as m,
-               sum(amount) filter (where kind = 'in') as i, sum(amount) filter (where kind = 'out') as o
-        from tx group by 1
-      ) s on s.m = g.m
-    ),
-    'categories', (
-      select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'total', c.total) order by c.total desc, c.name), '[]'::jsonb)
-      from (
-        select k.name, sum(tx.amount) as total
-        from tx join public.categories k on k.id = tx.category_id, bounds b
-        where tx.kind = 'out' and tx.tx_date >= b.m0
-        group by k.name
-      ) c
-    )
-  )
+    'in', coalesce(sum(amount) filter (where kind = 'in'), 0), 'out', coalesce(sum(amount) filter (where kind = 'out'), 0),
+    'savings', coalesce(sum(amount) filter (where kind = 'savings'), 0), 'next', coalesce(sum(amount) filter (where kind = 'next'), 0),
+    'next_unmoved', count(*) filter (where kind = 'next' and moved_to is null))
+  from public.entries where archive_id is null
 $$;
 
--- Anggaran satu bulan. SECURITY INVOKER; yang dihitung sama dengan dashboard_summary 'all'.
---   items: pos yang berlaku; other: uang keluar tanpa pos (atau posnya sudah dihapus); saved: setoran dikurangi pengambilan tabungan.
-create or replace function public.budget_summary(p_month date)
-returns jsonb language sql stable security invoker set search_path = '' as $$
-  with bounds as (
-    select date_trunc('month', p_month::timestamp)::date as m0, (date_trunc('month', p_month::timestamp) + interval '1 month')::date as m1
-  ),
-  items as (
-    select b.id, b.name, a.amount
-    from bounds, public.budgets b
-    cross join lateral (select x.amount from public.budget_amounts x where x.budget_id = b.id and x.month <= bounds.m0 order by x.month desc limit 1) a
-    where a.amount is not null
-  ),
-  spent as (
-    select t.budget_id, sum(t.amount) as total
-    from public.transactions t, bounds
-    where t.kind = 'out' and t.tx_date >= bounds.m0 and t.tx_date < bounds.m1 and (t.is_shared or t.user_id = (select auth.uid()))
-    group by t.budget_id
-  )
-  select jsonb_build_object(
-    'items', (select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'amount', i.amount, 'spent', coalesce(s.total, 0)) order by i.id), '[]'::jsonb)
-              from items i left join spent s on s.budget_id = i.id),
-    'other', (select coalesce(sum(s.total), 0) from spent s where s.budget_id is null or s.budget_id not in (select id from items)),
-    'saved', (select coalesce(sum(case when m.kind = 'in' then m.amount else -m.amount end), 0) from public.savings_moves m, bounds where m.tx_date >= bounds.m0 and m.tx_date < bounds.m1)
-  )
-$$;
-
--- Tambah (p_id kosong), ubah, atau hapus (p_amount kosong) pos, berlaku mulai bulan ini. Satu-satunya jalan mengubah anggaran.
-create or replace function public.save_budget(p_id bigint, p_name text, p_amount bigint)
-returns void language plpgsql security definer set search_path = '' as $$
-declare
-  v_month date := date_trunc('month', now() at time zone 'Asia/Jakarta')::date;
-  v_name text := trim(p_name);
-  v_id bigint := p_id;
-  v_old_name text;
-  v_old_amount bigint;
-begin
-  if not public.is_admin() then raise exception 'Khusus admin' using errcode = '42501'; end if;
-  if v_name is null or v_name = '' then raise exception 'Nama pos wajib diisi.'; end if;
-  if p_id is null and p_amount is null then raise exception 'Jumlah harus lebih dari 0.'; end if;
-  perform pg_advisory_xact_lock(hashtext('anggaran'));
-  if p_id is not null then
-    select b.name, (select x.amount from public.budget_amounts x where x.budget_id = b.id and x.month <= v_month order by x.month desc limit 1) as amount
-      into v_old_name, v_old_amount from public.budgets b where b.id = p_id;
-    if not found or v_old_amount is null then raise exception 'Pos tidak ditemukan. Mungkin sudah dihapus.'; end if;
-  end if;
-  if p_amount is null then
-    insert into public.budget_amounts (budget_id, month, amount) values (p_id, v_month, null) on conflict (budget_id, month) do update set amount = null;
-    perform public.log_activity('anggaran', 'delete', p_id::text, 'Menghapus pos anggaran "' || v_old_name || '"', public.log_rupiah(v_old_amount) || ' per bulan');
-    return;
-  end if;
-  if exists (select 1 from public.budgets b where lower(b.name) = lower(v_name) and b.id is distinct from p_id
-             and (select x.amount from public.budget_amounts x where x.budget_id = b.id order by x.month desc limit 1) is not null) then
-    raise exception 'Pos dengan nama itu sudah ada.';
-  end if;
-  if p_id is null then
-    insert into public.budgets (name) values (v_name) returning id into v_id;
-    perform public.log_activity('anggaran', 'insert', v_id::text, 'Menambah pos anggaran "' || v_name || '"', public.log_rupiah(p_amount) || ' per bulan');
-  elsif v_old_name <> v_name or v_old_amount <> p_amount then
-    update public.budgets set name = v_name where id = p_id;
-    perform public.log_activity('anggaran', 'update', p_id::text, 'Mengubah pos anggaran "' || v_name || '"',
-      concat_ws('; ', public.log_diff('nama', '"' || v_old_name || '"', '"' || v_name || '"'),
-                      public.log_diff('jumlah', public.log_rupiah(v_old_amount), public.log_rupiah(p_amount))));
-  end if;
-  if p_id is null or v_old_amount <> p_amount then
-    insert into public.budget_amounts (budget_id, month, amount) values (v_id, v_month, p_amount) on conflict (budget_id, month) do update set amount = excluded.amount;
-  end if;
-end
+-- Daftar arsip beserta jumlahnya; sisa saldo = in - out.
+create or replace function public.archive_list()
+returns table (id bigint, period date, "in" bigint, "out" bigint) language sql stable security invoker set search_path = '' as $$
+  select a.id, a.period, coalesce(sum(e.amount) filter (where e.kind = 'in'), 0)::bigint, coalesce(sum(e.amount) filter (where e.kind = 'out'), 0)::bigint
+  from public.archives a left join public.entries e on e.archive_id = a.id
+  group by a.id order by a.period desc
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -550,71 +271,96 @@ begin
 end
 $$;
 
-create or replace function public.log_transactions()
+create or replace function public.log_area(p_kind text)
+returns text language sql immutable set search_path = '' as $$
+  select case p_kind when 'in' then 'pemasukan' when 'out' then 'pengeluaran' when 'savings' then 'tabungan' else 'bulan_depan' end
+$$;
+create or replace function public.log_entries()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
-  r public.transactions := case when tg_op = 'DELETE' then old else new end;
-  v_kind text := case r.kind when 'in' then 'uang masuk' else 'uang keluar' end;
-  v_name text := '"' || coalesce(nullif(trim(r.note), ''), 'tanpa keterangan') || '"';
+  r public.entries := case when tg_op = 'DELETE' then old else new end;
+  v_label text := replace(public.log_area(r.kind), '_', ' ');
   v_owner text;
   v_detail text;
-  v_pos text := (select name from public.budgets where id = r.budget_id);
 begin
+  -- Tutup bulan, clear all, dan pemindahan dicatat satu baris oleh fungsinya, bukan per isian.
+  if current_setting('app.bulk', true) = '1' then return null; end if;
   if r.user_id is distinct from auth.uid() then
     select 'milik ' || full_name into v_owner from public.profiles where id = r.user_id;
   end if;
   if tg_op = 'UPDATE' then
     v_detail := concat_ws('; ',
-      public.log_diff('jenis', case old.kind when 'in' then 'uang masuk' else 'uang keluar' end, v_kind),
-      public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount)),
+      public.log_diff('nominal', public.log_rupiah(old.amount), public.log_rupiah(new.amount)),
       public.log_diff('keterangan', '"' || old.note || '"', '"' || new.note || '"'),
-      public.log_diff('tanggal', to_char(old.tx_date, 'DD-MM-YYYY'), to_char(new.tx_date, 'DD-MM-YYYY')),
-      public.log_diff('pos', coalesce((select name from public.budgets where id = old.budget_id), 'tanpa pos'), coalesce(v_pos, 'tanpa pos')));
-    if v_detail = '' then return null; end if;
-    perform public.log_activity('transaksi', 'update', r.id::text, 'Mengubah transaksi ' || v_name, concat_ws('; ', v_detail, v_owner));
+      public.log_diff('tanggal', to_char(old.entry_date, 'DD-MM-YYYY'), to_char(new.entry_date, 'DD-MM-YYYY')));
+    if v_detail <> '' then
+      perform public.log_activity(public.log_area(r.kind), 'update', r.id::text, 'Mengubah ' || v_label || ' "' || r.note || '"', concat_ws('; ', v_detail, v_owner));
+    end if;
   else
-    perform public.log_activity('transaksi', lower(tg_op), r.id::text,
-      case tg_op when 'INSERT' then 'Menambah ' else 'Menghapus ' end || v_kind || ' ' || v_name,
-      concat_ws('; ', public.log_rupiah(r.amount), 'tanggal ' || to_char(r.tx_date, 'DD-MM-YYYY'), 'pos ' || v_pos, v_owner));
+    perform public.log_activity(public.log_area(r.kind), lower(tg_op), r.id::text,
+      case tg_op when 'INSERT' then 'Menambah ' else 'Menghapus ' end || v_label || ' "' || r.note || '"',
+      concat_ws('; ', public.log_rupiah(r.amount), 'tanggal ' || to_char(r.entry_date, 'DD-MM-YYYY'), v_owner));
   end if;
   return null;
 end
 $$;
-drop trigger if exists transactions_log on public.transactions;
-create trigger transactions_log after insert or update or delete on public.transactions
-  for each row execute function public.log_transactions();
+drop trigger if exists entries_log on public.entries;
+create trigger entries_log after insert or update or delete on public.entries
+  for each row execute function public.log_entries();
 
-create or replace function public.log_opening_balances()
+create or replace function public.log_targets()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   v_detail text;
 begin
-  v_detail := public.log_diff('jumlah', public.log_rupiah(old.amount), public.log_rupiah(new.amount));
-  if v_detail is not null then
-    perform public.log_activity('saldo_awal', 'update', new.id::text, 'Mengubah saldo awal "' || new.name || '"', v_detail);
+  if tg_op = 'UPDATE' then
+    v_detail := concat_ws('; ', public.log_diff('nama', '"' || old.name || '"', '"' || new.name || '"'),
+                                public.log_diff('estimasi harga', public.log_rupiah(old.price), public.log_rupiah(new.price)));
+    if v_detail <> '' then perform public.log_activity('target', 'update', new.id::text, 'Mengubah target "' || new.name || '"', v_detail); end if;
+  elsif tg_op = 'INSERT' then
+    perform public.log_activity('target', 'insert', new.id::text, 'Menambah target "' || new.name || '"', public.log_rupiah(new.price));
+  else
+    perform public.log_activity('target', 'delete', old.id::text, 'Menghapus target "' || old.name || '"', public.log_rupiah(old.price));
   end if;
   return null;
 end
 $$;
-drop trigger if exists opening_balances_log on public.opening_balances;
-create trigger opening_balances_log after update on public.opening_balances
-  for each row execute function public.log_opening_balances();
+drop trigger if exists targets_log on public.targets;
+create trigger targets_log after insert or update or delete on public.targets
+  for each row execute function public.log_targets();
 
-create or replace function public.log_savings_moves()
+create or replace function public.log_target_funds()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
-  r public.savings_moves := case when tg_op = 'DELETE' then old else new end;
+  r public.target_funds := case when tg_op = 'DELETE' then old else new end;
+  v_name text := (select name from public.targets where id = r.target_id);
 begin
-  perform public.log_activity('tabungan', lower(tg_op), r.id::text,
-    case when tg_op = 'DELETE' then 'Menghapus riwayat ' else '' end
-      || case when r.kind = 'in' then 'Setor tabungan' else 'Ambil tabungan' end || coalesce(' "' || nullif(trim(r.note), '') || '"', ''),
-    public.log_rupiah(r.amount) || '; tanggal ' || to_char(r.tx_date, 'DD-MM-YYYY'));
+  if v_name is null then return null; end if; -- ikut terhapus bersama targetnya
+  perform public.log_activity('target', lower(tg_op), r.target_id::text,
+    case tg_op when 'INSERT' then 'Menambah' else 'Menghapus' end || ' dana target "' || v_name || '"',
+    public.log_rupiah(r.amount) || '; tanggal ' || to_char(r.fund_date, 'DD-MM-YYYY'));
   return null;
 end
 $$;
-drop trigger if exists savings_moves_log on public.savings_moves;
-create trigger savings_moves_log after insert or delete on public.savings_moves
-  for each row execute function public.log_savings_moves();
+drop trigger if exists target_funds_log on public.target_funds;
+create trigger target_funds_log after insert or delete on public.target_funds
+  for each row execute function public.log_target_funds();
+
+create or replace function public.log_settings()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_detail text := concat_ws('; ', public.log_diff('nama aplikasi', '"' || old.app_name || '"', '"' || new.app_name || '"'),
+    case when old.logo is distinct from new.logo then 'ikon aplikasi diganti' end,
+    case when old.icons <> new.icons then 'ikon menu diganti' end,
+    case when old.photos <> new.photos then 'foto diubah dari ' || jsonb_array_length(old.photos) || ' menjadi ' || jsonb_array_length(new.photos) || ' foto' end);
+begin
+  if v_detail <> '' then perform public.log_activity('pengaturan', 'update', '-', 'Mengubah pengaturan aplikasi', v_detail); end if;
+  return null;
+end
+$$;
+drop trigger if exists app_settings_log on public.app_settings;
+create trigger app_settings_log after update on public.app_settings
+  for each row execute function public.log_settings();
 
 create or replace function public.log_notes()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -751,19 +497,136 @@ create trigger on_auth_password_changed after update on auth.users
   execute function public.log_password();
 
 -- ---------------------------------------------------------------------------
+-- TUTUP BULAN, CLEAR ALL, DAN PEMINDAHAN (admin & super admin)
+-- ---------------------------------------------------------------------------
+
+-- Periode yang ditutup: bulan ini atau bulan lalu. Bila kosong: sampai tanggal 10 dianggap menutup bulan lalu.
+create or replace function public.closing_period(p_period date)
+returns date language plpgsql stable set search_path = '' as $$
+declare
+  v_today date := (now() at time zone 'Asia/Jakarta')::date;
+  v_now date := date_trunc('month', v_today::timestamp)::date;
+  v_prev date := (v_now - interval '1 month')::date;
+begin
+  if p_period is null then return case when extract(day from v_today) <= 10 then v_prev else v_now end; end if;
+  if p_period not in (v_now, v_prev) then raise exception 'Periode harus bulan ini atau bulan lalu.'; end if;
+  return p_period;
+end
+$$;
+
+-- Mengarsipkan isian satu jenis. Pemasukan yang disalin dari Bulan Depan dilewati selama baris asalnya belum dikosongkan,
+-- karena itu uang bulan berikutnya. Mengembalikan jumlah baris.
+create or replace function public.archive_kind(p_kind text, p_period date)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_archive bigint;
+  v_count integer;
+begin
+  insert into public.archives (period) values (p_period) on conflict (period) do update set updated_at = now() returning id into v_archive;
+  update public.entries e set archive_id = v_archive
+   where e.archive_id is null and e.kind = p_kind
+     and not (p_kind = 'in' and exists (select 1 from public.entries n where n.moved_to = e.id and n.archive_id is null));
+  get diagnostics v_count = row_count;
+  if v_count = 0 then delete from public.archives a where a.id = v_archive and not exists (select 1 from public.entries e where e.archive_id = a.id); end if;
+  return v_count;
+end
+$$;
+
+-- Menyalin isian Bulan Depan yang belum dipindahkan ke Pemasukan: tanggal, keterangan, nominal, dan pencatatnya sama persis.
+create or replace function public.copy_next()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  n record;
+  v_id bigint;
+  v_count integer := 0;
+begin
+  for n in select * from public.entries where kind = 'next' and archive_id is null and moved_to is null order by id loop
+    insert into public.entries (kind, entry_date, note, amount, user_id) values ('in', n.entry_date, n.note, n.amount, n.user_id) returning id into v_id;
+    update public.entries set moved_to = v_id where id = n.id;
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end
+$$;
+
+create or replace function public.begin_bulk()
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_admin() then raise exception 'Khusus admin' using errcode = '42501'; end if;
+  lock table public.entries in share row exclusive mode; -- isian yang masuk bersamaan menunggu, jadi tidak ada yang terlewat
+  perform set_config('app.bulk', '1', true);
+end
+$$;
+
+create or replace function public.move_next()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_count integer;
+begin
+  perform public.begin_bulk();
+  v_count := public.copy_next();
+  perform set_config('app.bulk', '', true);
+  if v_count = 0 then raise exception 'Semua data sudah dipindahkan.'; end if;
+  perform public.log_activity('bulan_depan', 'update', '-', 'Memindahkan ' || v_count || ' data Bulan Depan ke Pemasukan');
+  return v_count;
+end
+$$;
+
+create or replace function public.clear_entries(p_kind text)
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  v_count integer;
+  v_period date := public.closing_period(null);
+begin
+  if p_kind is null or p_kind not in ('in', 'out', 'next') then raise exception 'Jenis tidak valid.'; end if;
+  perform public.begin_bulk();
+  if p_kind = 'next' and exists (select 1 from public.entries where kind = 'next' and archive_id is null and moved_to is null) then
+    raise exception 'Pindahkan dulu semua data ke Pemasukan.';
+  end if;
+  v_count := public.archive_kind(p_kind, v_period);
+  perform set_config('app.bulk', '', true);
+  if v_count = 0 then raise exception 'Tidak ada data yang bisa dikosongkan.'; end if;
+  perform public.log_activity(public.log_area(p_kind), 'delete', '-', 'Mengosongkan ' || v_count || ' data ' || replace(public.log_area(p_kind), '_', ' '), 'masuk arsip ' || to_char(v_period, 'MM-YYYY'));
+  return v_count;
+end
+$$;
+
+-- Urutannya penting: kosongkan bulan ini dulu, baru isi dengan data Bulan Depan. Semua berhasil atau semua batal.
+create or replace function public.close_month(p_period date default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_period date := public.closing_period(p_period);
+  v_in integer;
+  v_out integer;
+  v_next integer;
+  v_id bigint;
+  v_left bigint;
+begin
+  perform public.begin_bulk();
+  v_in := public.archive_kind('in', v_period);
+  v_out := public.archive_kind('out', v_period);
+  perform public.copy_next();
+  v_next := public.archive_kind('next', v_period);
+  perform set_config('app.bulk', '', true);
+  if v_in + v_out + v_next = 0 then raise exception 'Belum ada data untuk ditutup.'; end if;
+  select a.id into v_id from public.archives a where a.period = v_period;
+  select coalesce(sum(case kind when 'in' then amount when 'out' then -amount else 0 end), 0) into v_left from public.entries where archive_id = v_id;
+  perform public.log_activity('pengaturan', 'update', '-', 'Menutup bulan ' || to_char(v_period, 'MM-YYYY'),
+    v_in || ' pemasukan dan ' || v_out || ' pengeluaran dikosongkan; ' || v_next || ' data Bulan Depan menjadi pemasukan; sisa saldo '
+      || case when v_left < 0 then '-' else '' end || public.log_rupiah(abs(v_left)));
+end
+$$;
+
+-- ---------------------------------------------------------------------------
 -- ROW LEVEL SECURITY
 -- ---------------------------------------------------------------------------
 
 alter table public.profiles enable row level security;
-alter table public.categories enable row level security;
-alter table public.transactions enable row level security;
-alter table public.tasks enable row level security;
-alter table public.wallets enable row level security;
-alter table public.transfers enable row level security;
-alter table public.opening_balances enable row level security;
-alter table public.savings_moves enable row level security;
-alter table public.budgets enable row level security;
-alter table public.budget_amounts enable row level security;
+alter table public.archives enable row level security;
+alter table public.entries enable row level security;
+alter table public.targets enable row level security;
+alter table public.target_funds enable row level security;
+alter table public.app_settings enable row level security;
 alter table public.notes enable row level security;
 alter table public.note_items enable row level security;
 alter table public.activity_logs enable row level security;
@@ -785,48 +648,46 @@ create policy profiles_update_own on public.profiles for update to authenticated
   using (id = (select auth.uid()) and (select public.is_active_user()))
   with check (id = (select auth.uid()));
 
-drop policy if exists categories_select on public.categories;
-create policy categories_select on public.categories for select to authenticated
-  using ((select public.is_active_user()));
+-- Arsip hanya untuk super admin, dan tidak bisa diubah siapa pun lewat aplikasi.
+drop policy if exists archives_select on public.archives;
+create policy archives_select on public.archives for select to authenticated
+  using ((select public.is_super_admin()));
 
-drop policy if exists categories_insert on public.categories;
-create policy categories_insert on public.categories for insert to authenticated
-  with check ((select public.is_admin()));
-drop policy if exists categories_update on public.categories;
-create policy categories_update on public.categories for update to authenticated
+-- Isian aktif terlihat semua anggota. Pemasukan dan pengeluaran dicatat siapa saja dan diubah pemiliknya atau admin;
+-- tabungan dan bulan depan hanya oleh admin. Baris Bulan Depan yang sudah dipindahkan tidak bisa diubah.
+drop policy if exists entries_select on public.entries;
+create policy entries_select on public.entries for select to authenticated
+  using ((select public.is_active_user()) and (archive_id is null or (select public.is_super_admin())));
+drop policy if exists entries_insert on public.entries;
+create policy entries_insert on public.entries for insert to authenticated
+  with check (user_id = (select auth.uid()) and ((select public.is_admin()) or (kind in ('in', 'out') and (select public.is_active_user()))));
+drop policy if exists entries_update on public.entries;
+create policy entries_update on public.entries for update to authenticated
+  using (archive_id is null and moved_to is null
+         and ((select public.is_admin()) or (kind in ('in', 'out') and user_id = (select auth.uid()) and (select public.is_active_user()))));
+drop policy if exists entries_delete on public.entries;
+create policy entries_delete on public.entries for delete to authenticated
+  using (archive_id is null
+         and ((select public.is_admin()) or (kind in ('in', 'out') and user_id = (select auth.uid()) and (select public.is_active_user()))));
+
+-- Target: terlihat semua anggota, dikelola admin.
+drop policy if exists targets_select on public.targets;
+create policy targets_select on public.targets for select to authenticated using ((select public.is_active_user()));
+drop policy if exists targets_write on public.targets;
+create policy targets_write on public.targets for all to authenticated
   using ((select public.is_admin())) with check ((select public.is_admin()));
-drop policy if exists categories_delete on public.categories;
-create policy categories_delete on public.categories for delete to authenticated
-  using ((select public.is_admin()));
-
--- Saldo awal: terlihat semua anggota (ikut dihitung di dashboard); dikelola admin & super admin.
-drop policy if exists opening_balances_select on public.opening_balances;
-create policy opening_balances_select on public.opening_balances for select to authenticated
-  using ((select public.is_active_user()));
-drop policy if exists opening_balances_insert on public.opening_balances; -- versi lama
-drop policy if exists opening_balances_delete on public.opening_balances; -- versi lama
-drop policy if exists opening_balances_update on public.opening_balances;
-create policy opening_balances_update on public.opening_balances for update to authenticated
+drop policy if exists target_funds_select on public.target_funds;
+create policy target_funds_select on public.target_funds for select to authenticated using ((select public.is_active_user()));
+drop policy if exists target_funds_write on public.target_funds;
+create policy target_funds_write on public.target_funds for all to authenticated
   using ((select public.is_admin())) with check ((select public.is_admin()));
 
--- Tabungan: terlihat semua anggota; setor, ambil, dan hapus oleh admin & super admin.
-drop policy if exists savings_moves_select on public.savings_moves;
-create policy savings_moves_select on public.savings_moves for select to authenticated
-  using ((select public.is_active_user()));
-drop policy if exists savings_moves_insert on public.savings_moves;
-create policy savings_moves_insert on public.savings_moves for insert to authenticated
-  with check ((select public.is_admin()) and user_id = (select auth.uid()));
-drop policy if exists savings_moves_delete on public.savings_moves;
-create policy savings_moves_delete on public.savings_moves for delete to authenticated
-  using ((select public.is_admin()));
-
--- Anggaran: terlihat semua anggota; diubah hanya lewat save_budget (admin & super admin).
-drop policy if exists budgets_select on public.budgets;
-create policy budgets_select on public.budgets for select to authenticated
-  using ((select public.is_active_user()));
-drop policy if exists budget_amounts_select on public.budget_amounts;
-create policy budget_amounts_select on public.budget_amounts for select to authenticated
-  using ((select public.is_active_user()));
+-- Pengaturan: nama dan ikon aplikasi dibaca juga di halaman login (lihat hak akses kolom); diubah admin.
+drop policy if exists app_settings_select on public.app_settings;
+create policy app_settings_select on public.app_settings for select to anon, authenticated using (true);
+drop policy if exists app_settings_update on public.app_settings;
+create policy app_settings_update on public.app_settings for update to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
 
 -- Catatan: semua anggota boleh melihat, menambah, mengubah, dan mencentang;
 -- satu catatan utuh hanya bisa dihapus pembuatnya atau super admin.
@@ -846,99 +707,54 @@ drop policy if exists note_items_all on public.note_items;
 create policy note_items_all on public.note_items for all to authenticated
   using ((select public.is_active_user())) with check ((select public.is_active_user()));
 
--- Transaksi: bersama terlihat semua anggota; diubah/dihapus hanya oleh pemilik atau super admin.
-drop policy if exists transactions_select on public.transactions;
-create policy transactions_select on public.transactions for select to authenticated
-  using ((select public.is_active_user()) and (is_shared or user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists transactions_insert on public.transactions;
-create policy transactions_insert on public.transactions for insert to authenticated
-  with check ((select public.is_active_user()) and user_id = (select auth.uid()));
-drop policy if exists transactions_update on public.transactions;
-create policy transactions_update on public.transactions for update to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())))
-  with check ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists transactions_delete on public.transactions;
-create policy transactions_delete on public.transactions for delete to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-
--- Dompet: bersama terlihat semua anggota; diatur oleh pembuatnya atau super admin.
-drop policy if exists wallets_select on public.wallets;
-create policy wallets_select on public.wallets for select to authenticated
-  using ((select public.is_active_user()) and (is_shared or user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists wallets_insert on public.wallets;
-create policy wallets_insert on public.wallets for insert to authenticated
-  with check ((select public.is_active_user()) and user_id = (select auth.uid()));
-drop policy if exists wallets_update on public.wallets;
-create policy wallets_update on public.wallets for update to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())))
-  with check ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists wallets_delete on public.wallets;
-create policy wallets_delete on public.wallets for delete to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-
--- Transfer: terlihat bila salah satu dompetnya terlihat (subkueri wallets ikut dibatasi RLS).
-drop policy if exists transfers_select on public.transfers;
-create policy transfers_select on public.transfers for select to authenticated
-  using (from_wallet in (select id from public.wallets) or to_wallet in (select id from public.wallets));
-drop policy if exists transfers_insert on public.transfers;
-create policy transfers_insert on public.transfers for insert to authenticated
-  with check (
-    (select public.is_active_user()) and user_id = (select auth.uid())
-    and from_wallet in (select id from public.wallets where is_shared or user_id = (select auth.uid()))
-    and to_wallet in (select id from public.wallets where is_shared or user_id = (select auth.uid()))
-  );
-drop policy if exists transfers_delete on public.transfers;
-create policy transfers_delete on public.transfers for delete to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-
--- Tugas: tugas bersama boleh dicentang/diubah semua anggota; dihapus hanya oleh pemilik atau super admin.
-drop policy if exists tasks_select on public.tasks;
-create policy tasks_select on public.tasks for select to authenticated
-  using ((select public.is_active_user()) and (is_shared or user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists tasks_insert on public.tasks;
-create policy tasks_insert on public.tasks for insert to authenticated
-  with check ((select public.is_active_user()) and user_id = (select auth.uid()));
-drop policy if exists tasks_update on public.tasks;
-create policy tasks_update on public.tasks for update to authenticated
-  using ((select public.is_active_user()) and (is_shared or user_id = (select auth.uid()) or (select public.is_super_admin())))
-  with check ((select public.is_active_user()) and (is_shared or user_id = (select auth.uid()) or (select public.is_super_admin())));
-drop policy if exists tasks_delete on public.tasks;
-create policy tasks_delete on public.tasks for delete to authenticated
-  using ((select public.is_active_user()) and (user_id = (select auth.uid()) or (select public.is_super_admin())));
-
 -- ---------------------------------------------------------------------------
--- HAK AKSES (eksplisit; user_id, peran, dan status tidak bisa diubah langsung)
+-- HAK AKSES (eksplisit; pemilik, peran, status, dan arsip tidak bisa diubah langsung)
 -- ---------------------------------------------------------------------------
 
-revoke all on public.profiles, public.categories, public.transactions, public.tasks, public.wallets, public.transfers, public.opening_balances, public.savings_moves,
-  public.budgets, public.budget_amounts, public.notes, public.note_items, public.activity_logs from anon, authenticated;
+revoke all on public.profiles, public.archives, public.entries, public.targets, public.target_funds, public.app_settings,
+  public.notes, public.note_items, public.activity_logs from anon, authenticated;
 grant select, delete on public.activity_logs to authenticated; -- RLS membatasi ke super admin
 grant select, update (full_name) on public.profiles to authenticated;
-grant select, delete, insert (kind, name, is_active), update (name, is_active) on public.categories to authenticated;
-grant select, delete,
-      insert (kind, amount, category_id, wallet_id, budget_id, note, tx_date, is_shared),
-      update (kind, amount, category_id, wallet_id, budget_id, note, tx_date, is_shared) on public.transactions to authenticated;
-grant select, delete,
-      insert (title, note, due_date, priority, is_done, is_shared),
-      update (title, note, due_date, priority, is_done, is_shared) on public.tasks to authenticated;
-grant select, delete, insert (name, kind, opening_balance, is_shared, is_active),
-      update (name, kind, opening_balance, is_active) on public.wallets to authenticated;
-grant select, delete, insert (from_wallet, to_wallet, amount, note, tx_date) on public.transfers to authenticated;
-grant select, update (amount) on public.opening_balances to authenticated;
-grant select, delete, insert (kind, amount, note, tx_date) on public.savings_moves to authenticated;
-grant select on public.budgets, public.budget_amounts to authenticated;
+grant select on public.archives to authenticated; -- RLS membatasi ke super admin
+grant select, delete, insert (kind, entry_date, note, amount), update (entry_date, note, amount) on public.entries to authenticated;
+grant select, delete, insert (name, price), update (name, price) on public.targets to authenticated;
+grant select, delete, insert (target_id, amount, fund_date) on public.target_funds to authenticated;
+grant select (app_name, logo) on public.app_settings to anon;
+grant select, update (app_name, logo, icons, photos) on public.app_settings to authenticated;
 grant select, delete, insert (title, kind, color), update (title, body, color, is_pinned) on public.notes to authenticated;
 grant select, delete, insert (note_id, text), update (text, is_done) on public.note_items to authenticated;
 grant select, update on public.profiles to service_role; -- dipakai fungsi "kelola-pengguna"
 
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function public.is_active_user(), public.is_admin(), public.is_super_admin(),
-  public.super_set_user(uuid, text, text, boolean), public.wallet_balances(date), public.dashboard_summary(date, text),
-  public.budget_summary(date), public.save_budget(bigint, text, bigint) to authenticated;
+grant execute on function public.is_active_user(), public.is_admin(), public.is_super_admin(), public.super_set_user(uuid, text, text, boolean),
+  public.totals(), public.archive_list(), public.move_next(), public.clear_entries(text), public.close_month(date) to authenticated;
 
 -- ---------------------------------------------------------------------------
--- PEMBARUAN LANGSUNG (Supabase Realtime): perubahan catatan dikirim ke perangkat lain.
--- Realtime tetap mematuhi RLS di atas.
+-- BERKAS (Supabase Storage)
+-- ---------------------------------------------------------------------------
+
+-- app-assets: ikon aplikasi dan ikon menu, terbuka karena dipakai halaman login dan layar utama HP.
+-- photos: foto dashboard, hanya bisa dibuka setelah login.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values
+  ('app-assets', 'app-assets', true, 2097152, array['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/json']),
+  ('photos', 'photos', false, 5242880, array['image/png', 'image/jpeg', 'image/webp'])
+on conflict (id) do update set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists keuangan_read on storage.objects;
+create policy keuangan_read on storage.objects for select to authenticated
+  using (bucket_id in ('app-assets', 'photos') and (select public.is_active_user()));
+drop policy if exists keuangan_insert on storage.objects;
+create policy keuangan_insert on storage.objects for insert to authenticated
+  with check (bucket_id in ('app-assets', 'photos') and (select public.is_admin()));
+drop policy if exists keuangan_update on storage.objects;
+create policy keuangan_update on storage.objects for update to authenticated
+  using (bucket_id = 'app-assets' and (select public.is_admin())) with check (bucket_id = 'app-assets' and (select public.is_admin()));
+drop policy if exists keuangan_delete on storage.objects;
+create policy keuangan_delete on storage.objects for delete to authenticated
+  using (bucket_id in ('app-assets', 'photos') and (select public.is_admin()));
+
+-- ---------------------------------------------------------------------------
+-- PEMBARUAN LANGSUNG (Supabase Realtime): perubahan catatan dikirim ke perangkat lain, tetap mematuhi RLS di atas.
 -- ---------------------------------------------------------------------------
 
 do $$
@@ -955,17 +771,3 @@ begin
   end loop;
 end
 $$;
-
--- ---------------------------------------------------------------------------
--- KATEGORI BAWAAN (hanya diisi bila tabel masih kosong)
--- ---------------------------------------------------------------------------
-
-insert into public.categories (kind, name)
-select v.kind, v.name
-from (values
-  ('in', 'Gaji'), ('in', 'Usaha'), ('in', 'Bonus / THR'), ('in', 'Hadiah'), ('in', 'Lainnya'),
-  ('out', 'Makan & Minum'), ('out', 'Belanja Rumah'), ('out', 'Transportasi'), ('out', 'Listrik, Air & Internet'),
-  ('out', 'Pendidikan'), ('out', 'Kesehatan'), ('out', 'Cicilan / Utang'), ('out', 'Sedekah'),
-  ('out', 'Hiburan'), ('out', 'Tabungan / Investasi'), ('out', 'Lainnya')
-) as v (kind, name)
-where not exists (select 1 from public.categories);

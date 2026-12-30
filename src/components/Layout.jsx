@@ -1,36 +1,35 @@
-import { ArrowLeftRight, History, LayoutDashboard, LogOut, NotebookPen, ShieldCheck, UserRound, Wallet } from 'lucide-react'
+import { LogOut, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase.js'
+import { HOME_MENU, MAIN_MENU, canOpen } from '../lib/menu.js'
+import { assetUrl, forgetPhotos, useSettings } from '../lib/settings.js'
 import { iconBtn } from './ui.jsx'
 
 export const ROLE_LABEL = { user: 'Anggota', admin: 'Admin', super_admin: 'Super Admin' }
 
-const MENU = [
-  ['dashboard', 'Dashboard', LayoutDashboard],
-  ['transaksi', 'Transaksi', ArrowLeftRight],
-  ['catatan', 'Catatan', NotebookPen],
-  ['admin', 'Admin', ShieldCheck],
-  ['aktivitas', 'Aktivitas', History],
-  ['akun', 'Akun', UserRound],
-]
-/** Menu Admin untuk admin & super admin, Aktivitas khusus super admin. */
-export const canOpen = (route, role) => (route === 'aktivitas' ? role === 'super_admin' : route !== 'admin' || role !== 'user')
-
+/** Ikon aplikasi dari pengaturan, atau dompet bila belum diganti. */
+export function Logo({ className, size }) {
+  const { logo } = useSettings()
+  return logo ? <img src={assetUrl(logo)} alt="" className={`shrink-0 object-cover ${className}`} /> : <span className={`inline-flex shrink-0 items-center justify-center bg-sky-300 text-sky-950 ${className}`}><Wallet size={size} /></span>
+}
 const Brand = () => (
-  <div className="flex items-center gap-2.5">
-    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-300 text-sky-950"><Wallet size={21} /></span>
-    <span className="font-bold leading-tight text-sky-950">Catatan Keuangan</span>
+  <div className="flex min-w-0 items-center gap-2.5">
+    <Logo className="h-10 w-10 rounded-xl" size={21} />
+    <span className="min-w-0 break-words font-bold leading-tight text-sky-950">{useSettings().app_name}</span>
   </div>
 )
 
 export default function Layout({ route, profile, children }) {
-  const menu = MENU.filter(([k]) => canOpen(k, profile.role))
-  const logout = () => supabase.auth.signOut({ scope: 'local' })
+  const main = MAIN_MENU.filter(([k]) => canOpen(k, profile.role))
+  const side = [main[0], ...HOME_MENU, ...main.slice(1)]
+  // Di HP, halaman di luar menu bawah ditandai sebagai bagian dari Dashboard (atau Admin untuk Arsip).
+  const tab = main.some(([k]) => k === route) ? route : route === 'arsip' ? 'admin' : 'dashboard'
+  const logout = () => { forgetPhotos(); supabase.auth.signOut({ scope: 'local' }) }
   return (
     <div className="min-h-dvh lg:pl-60">
       <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-sky-200 bg-sky-100 p-4 lg:flex">
         <Brand />
-        <nav className="mt-7 flex-1 space-y-1">
-          {menu.map(([k, label, Icon]) => (
+        <nav className="mt-7 flex-1 space-y-1 overflow-y-auto">
+          {side.map(([k, label, Icon]) => (
             <a key={k} href={`#/${k}`} aria-current={route === k ? 'page' : undefined}
               className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${route === k ? 'bg-white text-sky-900 shadow-sm' : 'text-sky-900/80 hover:bg-sky-200/70'}`}>
               <Icon size={19} className="text-sky-600" /> {label}
@@ -54,9 +53,9 @@ export default function Layout({ route, profile, children }) {
       <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 lg:px-8 lg:pb-10 lg:pt-8">{children}</main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-sky-200 bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
-        {menu.map(([k, label, Icon]) => (
-          <a key={k} href={`#/${k}`} aria-current={route === k ? 'page' : undefined} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${route === k ? 'text-sky-800' : 'text-slate-500'}`}>
-            <span className={`rounded-full px-3.5 py-1 ${route === k ? 'bg-sky-200' : ''}`}><Icon size={19} /></span>{label}
+        {main.map(([k, label, Icon]) => (
+          <a key={k} href={`#/${k}`} aria-current={tab === k ? 'page' : undefined} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-semibold ${tab === k ? 'text-sky-800' : 'text-slate-500'}`}>
+            <span className={`rounded-full px-3.5 py-1 ${tab === k ? 'bg-sky-200' : ''}`}><Icon size={19} /></span>{label}
           </a>
         ))}
       </nav>

@@ -1,96 +1,53 @@
-import { useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, NotebookPen, Plus, Receipt, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ImagePlus } from 'lucide-react'
 import { run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
-import { addMonths, isoDate, monthEnd, monthLabel, monthStart, rupiah } from '../lib/format.js'
-import { Empty, PageHeader, QueryView, btn, card, iconBtn } from '../components/ui.jsx'
-import { MonthlyChart } from '../components/charts.jsx'
-import { TX_SELECT, TransactionForm, TransactionList } from '../components/Transactions.jsx'
-import { BudgetCard, fetchBudget } from '../components/Budget.jsx'
-import { SavingsCard } from '../components/Savings.jsx'
-import { applyScope } from '../lib/scope.js'
+import { rupiah } from '../lib/format.js'
+import { HOME_MENU, isAdmin, menuIcon } from '../lib/menu.js'
+import { photoUrls, useSettings } from '../lib/settings.js'
+import { QueryView, card } from '../components/ui.jsx'
+import { PhotoSlider } from '../components/PhotoSlider.jsx'
 
-function Stat({ label, value, sub, icon: Icon, tone }) {
-  return (
-    <div className={`${card} p-4 sm:p-5`}>
-      <div className="flex items-center gap-2.5"><span className={`flex h-9 w-9 items-center justify-center rounded-xl ${tone}`}><Icon size={18} /></span><p className="text-sm text-slate-600">{label}</p></div>
-      <p className="mt-3 break-words text-2xl font-bold text-slate-900">{value}</p>
-      <p className="mt-1 text-xs text-slate-500">{sub}</p>
-    </div>
-  )
-}
-
-const Panel = ({ title, link, children }) => (
-  <section className={`${card} min-w-0`}>
-    <div className="flex items-center justify-between px-4 pb-1 pt-4"><h2 className="font-semibold text-slate-900">{title}</h2>{link && <a href={link} className="text-sm font-semibold text-sky-700 hover:underline">Lihat semua</a>}</div>
-    {children}
-  </section>
+const Part = ({ icon: Icon, label, value }) => (
+  <a href={`#/${label.toLowerCase()}`} className="min-w-0 rounded-2xl bg-white/60 px-3 py-2 transition hover:bg-white/80">
+    <span className="flex items-center gap-1 text-xs text-sky-900"><Icon size={14} /> {label}</span>
+    <span className="block break-words text-sm font-bold text-sky-950">{rupiah(value)}</span>
+  </a>
 )
 
-const versus = (now, before) => (before ? `${now >= before ? 'Naik' : 'Turun'} ${rupiah(Math.abs(now - before))} dari bulan lalu` : 'Belum ada data bulan lalu')
+function Photos({ admin }) {
+  const { photos } = useSettings()
+  const query = useQuery(() => photoUrls(photos), [photos.join()])
+  if (query.data?.length) return <PhotoSlider photos={query.data} />
+  if (photos.length || !admin) return null
+  return <a href="#/admin" className={`${card} flex items-center justify-center gap-2 border-dashed !border-sky-300 px-4 py-10 text-sm font-medium text-sky-800`}><ImagePlus size={19} /> Tambahkan foto lewat menu Admin</a>
+}
 
-export default function DashboardPage({ profile, categories, wallets, notify }) {
-  const [month, setMonth] = useState(monthStart())
-  const [adding, setAdding] = useState(false)
-
-  const query = useQuery(async () => {
-    const [summary, recent, notes, budget] = await Promise.all([
-      run(supabase.rpc('dashboard_summary', { p_month: month, p_scope: 'all' })),
-      run(applyScope(supabase.from('transactions').select(TX_SELECT), 'all', profile.id)
-        .gte('tx_date', month).lte('tx_date', monthEnd(month))
-        .order('tx_date', { ascending: false }).order('created_at', { ascending: false }).limit(5)),
-      run(supabase.from('notes').select('id,title,note_items(is_done)').order('created_at', { ascending: false }).limit(30)),
-      fetchBudget(month),
-    ])
-    const open = notes.map((n) => ({ ...n, left: n.note_items.filter((i) => !i.is_done).length })).filter((n) => n.left)
-    return { summary, recent, budget, notes: open.slice(0, 5) }
-  }, [month, profile.id])
-
+export default function DashboardPage({ profile }) {
+  const { icons } = useSettings()
+  const query = useQuery(() => run(supabase.rpc('totals')), [])
   return (
-    <>
-      <PageHeader title={`Halo, ${profile.full_name}`} sub="Ringkasan keuangan Anda">
-        <button className={btn.primary} onClick={() => setAdding(true)}><Plus size={17} /> Tambah transaksi</button>
-      </PageHeader>
-
-      <div className="mb-4 flex">
-        <div className="flex items-center rounded-xl border border-sky-200 bg-white p-0.5">
-          <button className={iconBtn} onClick={() => setMonth(addMonths(month, -1))} aria-label="Bulan sebelumnya"><ChevronLeft size={18} /></button>
-          <span className="w-36 text-center text-sm font-semibold">{monthLabel(month)}</span>
-          <button className={iconBtn} onClick={() => setMonth(addMonths(month, 1))} disabled={month >= monthStart(isoDate())} aria-label="Bulan berikutnya"><ChevronRight size={18} /></button>
-        </div>
-      </div>
-
+    <div className="mx-auto max-w-4xl space-y-6">
       <QueryView query={query}>
-        {({ summary, recent, notes, budget }) => {
-          const now = summary.months.at(-1)
-          const cash = summary.balance - summary.savings
-          const prev = summary.months.at(-2)
-          return (
-            <div className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <Stat label="Uang tersedia" value={rupiah(cash)} sub={<>Total dengan tabungan: <span className="whitespace-nowrap">{rupiah(summary.balance)}</span></>} icon={Wallet} tone="bg-sky-100 text-sky-700" />
-                <SavingsCard savings={summary.savings} cash={cash} canManage={profile.role !== 'user'} isCurrent={month === monthStart()} sub={`Sampai akhir ${monthLabel(month)}`} onSaved={(msg) => { notify(msg); query.reload() }} />
-                <Stat label="Uang masuk" value={rupiah(now.in)} sub={versus(now.in, prev.in)} icon={ArrowDownLeft} tone="bg-emerald-50 text-emerald-700" />
-                <Stat label="Uang keluar" value={rupiah(now.out)} sub={versus(now.out, prev.out)} icon={ArrowUpRight} tone="bg-rose-50 text-rose-600" />
-              </div>
-              <BudgetCard budget={budget} income={now.in} title={month === monthStart() ? 'Anggaran bulan ini' : `Anggaran ${monthLabel(month)}`} canManage={profile.role !== 'user'} isCurrent={month === monthStart()} onSaved={(msg) => { notify(msg); query.reload() }} />
-              <div className="grid items-start gap-4 lg:grid-cols-5">
-                <div className="min-w-0 space-y-4 lg:col-span-3">
-                  <Panel title="6 bulan terakhir"><div className="p-4"><MonthlyChart months={summary.months} /></div></Panel>
-                  <Panel title="Transaksi terakhir" link="#/transaksi">{recent.length ? <TransactionList rows={recent} /> : <Empty icon={Receipt}>Belum ada transaksi bulan ini.</Empty>}</Panel>
-                </div>
-                <div className="min-w-0 lg:col-span-2">
-                  <Panel title="Catatan belum selesai" link="#/catatan">
-                    {notes.length ? <ul className="divide-y divide-sky-50">{notes.map((n) => <li key={n.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm"><span className="min-w-0 truncate font-medium">{n.title}</span><span className="shrink-0 text-xs text-slate-500">{n.left} belum</span></li>)}</ul> : <Empty icon={NotebookPen}>Tidak ada yang perlu diselesaikan.</Empty>}
-                  </Panel>
-                </div>
-              </div>
-            </div>
-          )
-        }}
+        {(t) => (
+          <section aria-label="Saldo" className="rounded-3xl bg-linear-to-br from-sky-200 to-sky-400 p-5 shadow-sm">
+            <p className="text-sm text-sky-950">Halo, {profile.full_name}</p>
+            <h1 className="mt-3 text-sm font-semibold text-sky-950">Saldo</h1>
+            <p className="break-words text-3xl font-extrabold tabular-nums text-sky-950 sm:text-4xl">{rupiah(t.in - t.out)}</p>
+            <div className="mt-4 grid grid-cols-2 gap-2"><Part icon={ArrowDownLeft} label="Pemasukan" value={t.in} /><Part icon={ArrowUpRight} label="Pengeluaran" value={t.out} /></div>
+          </section>
+        )}
       </QueryView>
-
-      {adding && <TransactionForm categories={categories} wallets={wallets} onClose={() => setAdding(false)} onSaved={(msg) => { setAdding(false); notify(msg); query.reload() }} />}
-    </>
+      <nav aria-label="Menu utama" className="grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-6">
+        {HOME_MENU.map(([key, label], i) => (
+          <a key={key} href={`#/${key}`} className="menu-3d group flex flex-col items-center gap-2 rounded-3xl focus:outline-none" style={{ '--i': i }}>
+            <span className="flex aspect-square w-full max-w-28 items-center justify-center rounded-3xl border border-sky-100 bg-white shadow-sm shadow-sky-200 transition group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-sky-500 group-active:scale-95">
+              <img src={menuIcon(icons, key)} alt="" width="64" height="64" draggable="false" className="h-3/5 w-3/5 object-contain" />
+            </span>
+            <span className="text-center text-xs font-semibold text-sky-950 sm:text-sm">{label}</span>
+          </a>
+        ))}
+      </nav>
+      <Photos admin={isAdmin(profile.role)} />
+    </div>
   )
 }
