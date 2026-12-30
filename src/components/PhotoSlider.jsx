@@ -17,7 +17,7 @@ export function PhotoSlider({ photos }) {
     <section aria-label="Foto" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onPointerCancel={() => setHeld(false)}>
       <div ref={ref} onScroll={(e) => setIndex(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
         className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto rounded-3xl bg-sky-100 shadow-sm">
-        {photos.map((p, i) => <img key={p.path} src={p.url} alt={`Foto ${i + 1}`} loading={i ? 'lazy' : 'eager'} className="aspect-video w-full shrink-0 snap-center object-cover lg:aspect-[21/9]" />)}
+        {photos.map((p, i) => <img key={p.path} src={p.url} alt={`Foto ${i + 1}`} loading={i ? 'lazy' : 'eager'} className="aspect-video w-full shrink-0 snap-center object-cover" />)}
       </div>
       {photos.length > 1 && (
         <div className="mt-1 flex justify-center">

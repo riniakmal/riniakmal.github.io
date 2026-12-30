@@ -226,7 +226,7 @@ function PhotosCard({ notify }) {
     notify('Foto dihapus.')
   }
   return (
-    <Panel title="Foto Dashboard" sub={`${photos.length} dari ${MAX_PHOTOS} foto. Lebih dari satu foto menjadi slider.`}>
+    <Panel title="Foto Dashboard" sub={`${photos.length} dari ${MAX_PHOTOS} foto. Paling pas foto mendatar 16:9, mis. 1600 × 900.`}>
       {(error || query.error) && <div className="mb-3"><Notice>{error || query.error}</Notice></div>}
       {query.data?.length > 0 && (
         <ul className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
