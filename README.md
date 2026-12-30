@@ -15,7 +15,7 @@ Pencatatan pemasukan, pengeluaran, tabungan, target, dan catatan untuk keluarga.
 - **Saldo** = Pemasukan - Pengeluaran. Tabungan, Bulan Depan, dan Target hanya pencatatan.
 - **Bulan Depan**: pemasukan yang baru dipakai bulan depan. Otomatis menjadi Pemasukan saat Tutup Bulan.
 - **Tutup Bulan** (menu Admin): mengosongkan Pemasukan dan Pengeluaran, menyalin Bulan Depan ke Pemasukan, lalu mengosongkan Bulan Depan. Semua berhasil atau semua batal.
-- Data yang dikosongkan masuk **Arsip** per bulan, lengkap dengan sisa saldonya, dan hanya bisa dilihat super admin.
+- Data yang dikosongkan masuk **Arsip** per bulan, lengkap dengan sisa saldonya, dan hanya bisa dilihat dan dihapus super admin.
 - Semua perubahan dicatat trigger database di menu **Aktivitas** (khusus super admin). Menghapus log meninggalkan satu baris jejak.
 
 ## Pengaturan aplikasi

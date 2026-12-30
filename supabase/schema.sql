@@ -617,6 +617,28 @@ begin
 end
 $$;
 
+-- Menghapus arsip satu bulan secara permanen; satu baris log menyimpan ringkasannya.
+create or replace function public.delete_archive(p_id bigint)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_period date;
+  v_in bigint;
+  v_out bigint;
+begin
+  if not public.is_super_admin() then raise exception 'Khusus super admin' using errcode = '42501'; end if;
+  perform public.begin_bulk();
+  select a.period into v_period from public.archives a where a.id = p_id;
+  if v_period is null then raise exception 'Arsip tidak ditemukan.'; end if;
+  select coalesce(sum(amount) filter (where kind = 'in'), 0), coalesce(sum(amount) filter (where kind = 'out'), 0)
+    into v_in, v_out from public.entries where archive_id = p_id;
+  delete from public.entries where archive_id = p_id;
+  delete from public.archives where id = p_id;
+  perform set_config('app.bulk', '', true);
+  perform public.log_activity('pengaturan', 'delete', '-', 'Menghapus arsip ' || to_char(v_period, 'MM-YYYY'),
+    'pemasukan ' || public.log_rupiah(v_in) || ', pengeluaran ' || public.log_rupiah(v_out));
+end
+$$;
+
 -- ---------------------------------------------------------------------------
 -- ROW LEVEL SECURITY
 -- ---------------------------------------------------------------------------
@@ -727,7 +749,7 @@ grant select, update on public.profiles to service_role; -- dipakai fungsi "kelo
 
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function public.is_active_user(), public.is_admin(), public.is_super_admin(), public.super_set_user(uuid, text, text, boolean),
-  public.totals(), public.archive_list(), public.move_next(), public.clear_entries(text), public.close_month(date) to authenticated;
+  public.totals(), public.archive_list(), public.move_next(), public.clear_entries(text), public.close_month(date), public.delete_archive(bigint) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- BERKAS (Supabase Storage)
