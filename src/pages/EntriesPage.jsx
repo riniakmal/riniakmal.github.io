@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRightLeft, Eraser, FileSpreadsheet, Plus } from 'lucide-react'
+import { FileSpreadsheet, Plus } from 'lucide-react'
 import { errMsg, fetchAll, likePattern, run, supabase } from '../lib/supabase.js'
 import { useQuery } from '../lib/hooks.js'
 import { formatDate, rupiah } from '../lib/format.js'
@@ -10,16 +10,15 @@ import { SIZES, SearchField, savedSize } from '../components/table.jsx'
 import { DEFAULT_SORT, ENTRY_SELECT, EntryForm, EntryTable, sortEntries } from '../components/Entries.jsx'
 
 const KINDS = {
-  in: { title: 'Pemasukan', clear: true },
-  out: { title: 'Pengeluaran', clear: true },
+  in: { title: 'Pemasukan' },
+  out: { title: 'Pengeluaran' },
   savings: { title: 'Tabungan', sub: 'Hanya pencatatan, tidak dihitung dalam Saldo' },
-  next: { title: 'Bulan Depan', sub: 'Pemasukan yang baru dipakai bulan depan, belum dihitung dalam Saldo', clear: true },
+  next: { title: 'Bulan Depan', sub: 'Belum dihitung dalam Saldo. Otomatis menjadi Pemasukan saat Tutup Bulan.' },
 }
 const SIZE_KEY = 'catatan-keuangan.baris'
-const dangerOutline = `${btn.secondary} !border-red-200 !text-red-700 hover:!bg-red-50`
 
 export default function EntriesPage({ kind, profile, notify }) {
-  const { title, sub, clear } = KINDS[kind]
+  const { title, sub } = KINDS[kind]
   const admin = isAdmin(profile.role)
   const canAdd = admin || kind === 'in' || kind === 'out'
   const [search, setSearch] = useState('')
@@ -27,7 +26,7 @@ export default function EntriesPage({ kind, profile, notify }) {
   const [page, setPage] = useState(null) // null = halaman terakhir, tempat data terbaru
   const [size, setSize] = useState(() => savedSize(SIZE_KEY))
   const [sort, setSort] = useState(DEFAULT_SORT)
-  const [modal, setModal] = useState(null) // { type: 'add' | 'delete' | 'clear' | 'move', row? }
+  const [modal, setModal] = useState(null) // { type: 'add' | 'delete', row? }
   const [exporting, setExporting] = useState(false)
   const top = useRef(null)
   useEffect(() => {
@@ -66,10 +65,12 @@ export default function EntriesPage({ kind, profile, notify }) {
     notify('Perubahan disimpan.')
     await query.reload()
   }
-  const act = async (action, message) => { const n = await action(); close(); notify(message(n)); setPage(null); query.reload() }
-  const remove = () => act(() => run(supabase.from('entries').delete().eq('id', modal.row.id).select('id').single()), () => 'Data dihapus.')
-  const clearAll = () => act(() => run(supabase.rpc('clear_entries', { p_kind: kind })), (n) => `${n} data ${title} dikosongkan.`)
-  const move = () => act(() => run(supabase.rpc('move_next')), (n) => `${n} data disalin ke Pemasukan.`)
+  const remove = async () => {
+    await run(supabase.from('entries').delete().eq('id', modal.row.id).select('id').single())
+    close()
+    notify('Data dihapus.')
+    query.reload()
+  }
 
   const exportExcel = async () => {
     setExporting(true)
@@ -81,21 +82,16 @@ export default function EntriesPage({ kind, profile, notify }) {
   }
 
   const totals = query.data?.totals
-  const unmoved = kind === 'next' && totals?.next_unmoved > 0
-  const empty = !totals?.[kind]
   return (
     <>
       <PageHeader title={title} sub={sub} back />
       <div className={`${card} mb-4 p-4`}>
         <p className="text-sm text-slate-600">Jumlah {title}</p>
         <p className="mt-0.5 break-words text-2xl font-bold text-slate-900">{totals ? rupiah(totals[kind]) : '…'}</p>
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          {canAdd && <button className={`${btn.primary} col-span-2`} onClick={() => setModal({ type: 'add' })}><Plus size={17} /> Tambah {title}</button>}
-          {kind === 'next' && admin && <button className={`${btn.secondary} col-span-2`} onClick={() => setModal({ type: 'move' })} disabled={!unmoved}><ArrowRightLeft size={17} /> Pindahkan ke Pemasukan</button>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canAdd && <button className={btn.primary} onClick={() => setModal({ type: 'add' })}><Plus size={17} /> Tambah {title}</button>}
           <button className={btn.secondary} onClick={exportExcel} disabled={exporting || !query.data?.count}>{exporting ? <Spinner size={17} /> : <FileSpreadsheet size={17} />} Export Excel</button>
-          {clear && admin && <button className={dangerOutline} onClick={() => setModal({ type: 'clear' })} disabled={empty || unmoved}><Eraser size={17} /> Clear All</button>}
         </div>
-        {unmoved && admin && <p className="mt-2 text-xs text-slate-500">Clear All aktif setelah semua data dipindahkan ke Pemasukan.</p>}
       </div>
       <div className="mb-4 sm:max-w-sm"><SearchField label="Cari keterangan" placeholder="Mis. insentif" list={{ search, setSearch }} /></div>
 
@@ -117,18 +113,6 @@ export default function EntriesPage({ kind, profile, notify }) {
       {modal?.type === 'delete' && (
         <FormModal title="Hapus data?" submitLabel="Hapus" danger onClose={close} onSubmit={remove}>
           <p className="text-sm"><b>{modal.row.note}</b> sebesar <b>{rupiah(modal.row.amount)}</b> ({formatDate(modal.row.entry_date)}) akan dihapus permanen.</p>
-        </FormModal>
-      )}
-      {modal?.type === 'move' && (
-        <FormModal title="Pindahkan ke Pemasukan?" submitLabel="Pindahkan" onClose={close} onSubmit={move}>
-          <p className="text-sm"><b>{totals.next_unmoved} data</b> disalin sama persis ke Pemasukan dan langsung menambah Saldo. Untuk pergantian bulan, pakai Tutup Bulan di menu Admin supaya urutannya benar.</p>
-        </FormModal>
-      )}
-      {modal?.type === 'clear' && (
-        <FormModal title={`Kosongkan ${title}?`} submitLabel="Clear All" danger onClose={close} onSubmit={clearAll}>
-          <p className="text-sm">Semua data <b>{title}</b> sebesar <b>{rupiah(totals[kind])}</b> akan dikosongkan{kind !== 'next' && ' dan Saldo ikut berubah'}. Data tidak bisa dikembalikan ke tabel ini.</p>
-          {kind === 'in' && totals.next > 0 && <p className="text-sm text-slate-600">Data yang berasal dari Bulan Depan tetap disimpan selama Bulan Depan belum dikosongkan.</p>}
-          {profile.role === 'super_admin' && <p className="text-sm text-slate-600">Anda masih bisa melihatnya di Admin → Arsip.</p>}
         </FormModal>
       )}
     </>
